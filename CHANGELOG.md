@@ -4,6 +4,18 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
+## 2.0.9 — 2026-11-30
+
+### 中文
+
+- 修复归档列表每次刷新时逐个读取缺失会话日志的问题。缺失条目仍可见；已有会话的标题最多同时读取 8 个。
+- 在已归档的操作菜单中新增「移除缺失会话的归档标记」。确认后逐条复查，只移除宿主明确报告会话不存在的标记。会话文件、标签和备注均保留。
+
+### English
+
+- Fix slow archive loading when the registry still contains missing chats. Refreshes skip title reads for missing sessions and read up to eight other titles at a time.
+- Add **Remove missing chat entries** to the Archived actions menu. After confirmation, each entry is checked again. Only archive markers for sessions the Host explicitly reports as missing are removed. Session files, tags and notes are preserved.
+
 ## 2.0.8 — 2026-11-27
 
 ### 中文

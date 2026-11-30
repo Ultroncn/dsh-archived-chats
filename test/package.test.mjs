@@ -36,6 +36,7 @@ const publicRoutes = [
   'POST /plugins/dsh-archived-chats/deletion/execute',
   'POST /plugins/dsh-archived-chats/unarchive',
   'POST /plugins/dsh-archived-chats/unarchive-all',
+  'POST /plugins/dsh-archived-chats/forget-missing',
   'POST /plugins/dsh-archived-chats/delete',
   'POST /plugins/dsh-archived-chats/delete-all',
   'GET  /plugins/dsh-archived-chats/unarchived',

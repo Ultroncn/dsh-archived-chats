@@ -8,7 +8,7 @@
  * preview, preview/image, search,
  * export, import/inspect, import/restore,
  * metadata, unarchive,
- * unarchive-all, delete, delete-all), streams
+ * unarchive-all, forget-missing, delete, delete-all), streams
  * JSON/Markdown backup ZIPs, and wires archive information:
  * per-session tags/notes joined into `/state`, storage statistics from
  * `/stats`, guarded projected-message reads through `/preview` and `/search`.
