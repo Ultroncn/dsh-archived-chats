@@ -1082,3 +1082,71 @@ test('legacy recovery and retention routes are removed while task retries remain
   assert.equal(response.status, 409);
   assert.equal(await exists(f.path), true);
 });
+
+test('archive refresh skips missing logs, retries after reappearance and keeps live sessions visible', async t => {
+  const f = await fixture(t, { modern: true });
+  const existing = (await f.persistence.list())[0];
+  let restored = false;
+  f.registry.state.archivedSessionIds = ['chat-a', 'missing', 'live'];
+  f.persistence.list = async () => [existing, ...(restored ? [{ ...existing, header: { ...existing.header, id: 'missing' } }] : [])];
+  f.services.sessions.get = id => id === 'live' ? { header: { ...existing.header, id } } : undefined;
+  const opened = [];
+  const open = f.persistence.open;
+  f.persistence.open = async id => {
+    opened.push(id);
+    const handle = await open();
+    return { ...handle, header: { ...handle.header, id } };
+  };
+  for (let i = 0; i < 2; i++) {
+    const { status, body } = await f.call('/state');
+    assert.equal(status, 200);
+    assert.deepEqual(body.sessions.map(row => row.id), ['chat-a', 'missing', 'live']);
+    assert.equal(body.sessions[1].headerMissing, true);
+    assert.equal(body.sessions[1].canForget, true);
+    assert.ok(body.sessions[2].title);
+  }
+  assert.deepEqual(opened.sort(), ['chat-a', 'live']);
+  restored = true;
+  const normal = (await f.call('/state')).body.sessions[1];
+  assert.ok(normal.title);
+  assert.equal(normal.headerMissing, undefined);
+  f.persistence.list = async () => { throw new Error('backend offline'); };
+  assert.ok((await f.call('/state')).body.sessions.every(row => !row.canForget));
+});
+
+test('forget-missing releases only confirmed absent archive markers and supports retry', async t => {
+  const f = await fixture(t, { modern: true });
+  const keep = ['chat-a', 'live', 'denied', 'corrupt', 'wrong-id', 'reappeared'];
+  f.registry.state.archivedSessionIds = ['gone', ...keep];
+  f.services.sessions.get = id => id === 'live' ? { header: { id } } : undefined;
+  const opened = [], closed = [];
+  f.persistence.open = async id => {
+    opened.push(id);
+    if (id === 'reappeared') return { async close() { closed.push(id); } };
+    if (id === 'gone' || id === 'wrong-id') throw Object.assign(new Error('missing'), {
+      name: 'SessionPersistenceNotFoundError', sessionId: id === 'gone' ? id : 'another-id',
+    });
+    throw Object.assign(new Error('unreadable'), { code: id === 'denied' ? 'EACCES' : 'ENOENT' });
+  };
+  const request = { sessionIds: ['gone', 'gone', ...keep, 'never-archived'] };
+  const result = await f.call('/forget-missing', request);
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, { removed: ['gone'], kept: keep });
+  assert.deepEqual(f.registry.archivedSessionIds, keep);
+  assert.deepEqual(opened, ['gone', 'denied', 'corrupt', 'wrong-id', 'reappeared']);
+  assert.deepEqual(closed, ['reappeared']);
+  assert.deepEqual((await f.call('/forget-missing', { sessionIds: ['gone'] })).body, { removed: [], kept: [] });
+});
+
+test('forget-missing preserves markers when the host inventory or deletion authority is unavailable', async t => {
+  const f = await fixture(t, { modern: true });
+  f.registry.state.archivedSessionIds = ['gone'];
+  const req = { sessionIds: ['gone'] };
+  f.persistence.list = async () => { throw new Error('offline'); };
+  assert.equal((await f.call('/forget-missing', req)).status, 503);
+  f.persistence.list = async () => [];
+  await mkdir(f.data, { recursive: true });
+  await writeFile(join(f.data, 'pending-deletions.json'), JSON.stringify({ ids: ['gone'] }));
+  assert.equal((await f.call('/forget-missing', req)).status, 409);
+  assert.deepEqual(f.registry.archivedSessionIds, ['gone']);
+});

@@ -346,7 +346,7 @@ assert(name === 'archived-chats', `plugin name is "archived-chats" (got "${name}
 assert(routes.size === 0, 'no routes while webServer is unbound');
 services.webServer = { register: (route) => { routes.set(route.path, route.handler); return () => routes.delete(route.path); } };
 listeners.find(([event]) => event === 'internal/service')?.[1]('webServer');
-assert(routes.size === 27, `twenty-seven public routes registered after webServer binds (got ${routes.size})`);
+assert(routes.size === 28, `twenty-eight public routes registered after webServer binds (got ${routes.size})`);
 for (const path of ['about', 'about/check-updates', 'about/install-update', 'state', 'stats', 'lineage', 'preview', 'preview/image', 'search', 'export', 'import/inspect', 'import/restore', 'metadata', 'deletion-tasks', 'deletion-tasks/retry', 'unarchive', 'unarchive-all', 'delete', 'delete-all', 'unarchived', 'unarchived/export', 'workspace-archive/workspaces', 'workspace-archive/preview', 'workspace-archive/apply']) {
   assert(routes.has(`/plugins/dsh-archived-chats/${path}`), `route /${path} registered`);
 }
@@ -1534,7 +1534,7 @@ console.log('\n[11a] locale dictionaries — all eight host languages share one 
   const expectedIntl = { zh: 'zh-CN', en: 'en-US', de: 'de-DE', es: 'es-ES', fr: 'fr-FR', ja: 'ja-JP', pt: 'pt-BR', ru: 'ru-RU' };
   assert(JSON.stringify(Object.keys(dicts).sort()) === JSON.stringify(Object.keys(expectedIntl).sort()),
     `all eight host languages are registered (got ${Object.keys(dicts).sort().join(',')})`);
-  assert(Object.keys(dicts.en).length === 427, `en dictionary has 427 keys (got ${Object.keys(dicts.en).length})`);
+  assert(Object.keys(dicts.en).length === 431, `en dictionary has 431 keys (got ${Object.keys(dicts.en).length})`);
   const baseKeys = JSON.stringify(Object.keys(dicts.en).sort());
   const placeholders = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join(',');
   for (const lang of Object.keys(expectedIntl)) {
