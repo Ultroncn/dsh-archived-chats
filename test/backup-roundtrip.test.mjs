@@ -185,12 +185,17 @@ test('official modern backend: export, permanent delete, import, preview, unarch
   assert.deepEqual(f.registry.archivedSessionIds, [id]);
   assert.deepEqual(f.workspace.sessionIds, [id]);
   const rows = (await f.call('/state')).json().sessions;
-  assert.equal(rows[0].title, 'Greeting to coding assistant');
+  assert.equal(rows[0].title, null, 'cold list does not open a log to recover a missing projection');
   assert.deepEqual(rows[0].tags, ['keep']);
   assert.equal(rows[0].note, 'Backup note');
   const content = await f.call('/preview', { sessionId: id });
   assert.equal(content.status, 200, content.bytes.toString());
+  assert.equal(content.json().session.title, 'Greeting to coding assistant');
   assert.equal(content.json().messages[0].segments[0].text, 'Backed up greeting');
+  const byTitle = await f.call('/search', { query: 'G', sessionIds: [id], includeTitles: true });
+  assert.equal(byTitle.status, 200, byTitle.bytes.toString());
+  assert.deepEqual(byTitle.json().titles, [{ sessionId: id, title: 'Greeting to coding assistant' }]);
+  assert.deepEqual(byTitle.json().hits, [], 'one character does not search conversation text');
   assert.equal((await f.call('/unarchive', { sessionId: id })).status, 200);
   assert.deepEqual(f.registry.archivedSessionIds, []);
   const reopened = await f.raw.open(id, 'write');
@@ -231,7 +236,8 @@ test('official modern backend: a fork backup restores its inherited cut without 
   const preview = await f.inspect(exported.bytes);
   const restored = await f.call('/import/restore', { token: preview.token, nonce: preview.nonce, sessionIds: [id] });
   assert.equal(restored.status, 200, restored.bytes.toString());
-  assert.equal((await f.call('/state')).json().sessions[0].title, 'Fork title');
+  assert.equal((await f.call('/state')).json().sessions[0].title, null);
+  assert.equal((await f.call('/preview', { sessionId: id })).json().session.title, 'Fork title');
   const reopened = await f.raw.open(id, 'read');
   assert.equal(reopened.inheritedEventCount, 1);
   assert.equal(reopened.header.parentSession, 'missing-parent');
@@ -427,6 +433,8 @@ test('official projection cache publishes restored ordinary and seeded titles to
       : f.cache.cachedSnapshot(meta, ['title']);
     assert.equal(observed.values.title, 'Restored title');
     assert.equal(observed.asOfSeq, events.at(-1).seq);
+    const listed = (await f.call('/state')).json().sessions.find(row => row.id === id);
+    assert.equal(listed.title, legacy && isSeeded ? null : 'Restored title', 'list uses official saved projection without activating the session');
     const handle = await f.raw.open(id, 'read');
     assert.equal(handle.inheritedEventCount, isSeeded ? 1 : 0);
     assert.deepEqual((await handle.read()).events, events);

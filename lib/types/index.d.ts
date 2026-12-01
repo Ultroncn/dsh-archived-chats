@@ -19,6 +19,9 @@
  * may be inspected, with visibility rechecked after reads. Unarchived reads use
  * fresh live or persisted events without the archived projection cache. Without IDs, the legacy matching-session
  * limit remains; scannedIds/processed/total/remaining/complete disclose coverage.
+ * Explicit archive batches can set includeTitles: true to receive visible
+ * session titles separately from body hits. A one-character query then reads
+ * titles only. /state uses optional Host title projections without log reads.
  * `/preview` and `/preview/image` also accept scope lineage for active/archived
  * nodes across all workspaces in the current Host, including subagents.
  * Reads recheck membership and pending deletion state before returning content.
