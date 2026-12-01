@@ -774,10 +774,12 @@ test('a pending-deletion archive cannot be previewed or read for its title', asy
 test('fork previews include inherited history and child reasoning without permitting lossy ZIP reads', async t => {
   const f = await fixture(t, { modern: true });
   const state = await f.call('/state');
-  assert.equal(state.body.sessions[0].title, 'Greeting from user (1)');
+  assert.equal(state.body.sessions[0].title, null);
+  assert.equal(f.reads.opened, 0, 'cold list must not open a fork log');
   await assert.rejects(resolvePersistenceCompat(f.persistence).inspect('chat-a'), { code: 'session-inspection-unsupported' });
   const preview = await f.call('/preview', { sessionId: 'chat-a' });
   assert.equal(preview.status, 200);
+  assert.equal(preview.body.session.title, 'Greeting from user (1)');
   assert.deepEqual(preview.body.messages.map(m => [m.role, m.segments.map(s => s.text)]), [
     ['user', ['inherited hello']], ['assistant', ['child reasoning', 'child reply']],
   ]);
@@ -1083,13 +1085,17 @@ test('legacy recovery and retention routes are removed while task retries remain
   assert.equal(await exists(f.path), true);
 });
 
-test('archive refresh skips missing logs, retries after reappearance and keeps live sessions visible', async t => {
+test('archive refresh uses Host title hints, keeps misses visible and never opens logs', async t => {
   const f = await fixture(t, { modern: true });
   const existing = (await f.persistence.list())[0];
   let restored = false;
   f.registry.state.archivedSessionIds = ['chat-a', 'missing', 'live'];
   f.persistence.list = async () => [existing, ...(restored ? [{ ...existing, header: { ...existing.header, id: 'missing' } }] : [])];
   f.services.sessions.get = id => id === 'live' ? { header: { ...existing.header, id } } : undefined;
+  f.services.sessionProjections = { snapshot: () => ({ values: { title: 'Live official' } }) };
+  f.services.sessionProjectionCache = { cachedSnapshot: (meta, keys) => meta.id === 'chat-a' && keys?.includes('title')
+    ? { values: { title: 'Saved official' } } : undefined,
+  cachedPredecessorTitle: meta => meta.id === 'missing' ? { values: { title: 'Recovered hint' } } : undefined };
   const opened = [];
   const open = f.persistence.open;
   f.persistence.open = async id => {
@@ -1103,12 +1109,15 @@ test('archive refresh skips missing logs, retries after reappearance and keeps l
     assert.deepEqual(body.sessions.map(row => row.id), ['chat-a', 'missing', 'live']);
     assert.equal(body.sessions[1].headerMissing, true);
     assert.equal(body.sessions[1].canForget, true);
-    assert.ok(body.sessions[2].title);
+    assert.equal(body.sessions[0].title, 'Saved official');
+    assert.equal(body.sessions[1].title, null);
+    assert.equal(body.sessions[2].title, 'Live official');
   }
-  assert.deepEqual(opened.sort(), ['chat-a', 'live']);
+  assert.deepEqual(opened, []);
   restored = true;
   const normal = (await f.call('/state')).body.sessions[1];
-  assert.ok(normal.title);
+  assert.equal(normal.title, 'Recovered hint');
+  assert.deepEqual(opened, []);
   assert.equal(normal.headerMissing, undefined);
   f.persistence.list = async () => { throw new Error('backend offline'); };
   assert.ok((await f.call('/state')).body.sessions.every(row => !row.canForget));

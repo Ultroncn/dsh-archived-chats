@@ -126,7 +126,8 @@ test('official SQLite: archived and unarchived preview and ZIP export preserve s
   const archive = await f.call('/workspace-archive/apply', { token: archivePreview.json().token, nonce: archivePreview.json().nonce });
   assert.equal(archive.status, 200, archive.bytes.toString());
   assert.deepEqual(f.registry.archivedSessionIds, [id]);
-  assert.equal((await f.call('/state')).json().sessions[0].title, 'SQLite conversation');
+  assert.equal((await f.call('/state')).json().sessions[0].title, null, 'SQLite without the Host projection still lists the archive');
+  assert.equal((await f.call('/preview', { sessionId: id })).json().session.title, 'SQLite conversation');
   assert.deepEqual((await f.exportSession(id)).source, stored);
   assert.equal((await f.call('/unarchive', { sessionId: id })).status, 200);
   assert.deepEqual(f.registry.archivedSessionIds, []);

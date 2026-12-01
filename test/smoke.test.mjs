@@ -646,7 +646,7 @@ console.log('\n[1a] POST /preview and /search');
   // The racing unarchive invalidated both title and projection caches. Warm
   // only the title cache so the controlled inspection below pauses inside the
   // projected-message read rather than the initial list authorization.
-  await call(routes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
+  await jsonReq('search', { query: '归', sessionIds: ['session-a'], includeTitles: true });
 
   const savedInspect = persistence.inspect;
   const archivedBeforePreviewRace = [...workspaceState.archivedSessionIds];
@@ -668,7 +668,7 @@ console.log('\n[1a] POST /preview and /search');
   workspaceState.archivedSessionIds = archivedBeforePreviewRace;
   persistence.inspect = savedInspect;
 
-  await call(routes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
+  await jsonReq('search', { query: '归', sessionIds: ['session-a'], includeTitles: true });
   let releaseSearchRead, markSearchRead;
   const searchReadStarted = new Promise(resolve => { markSearchRead = resolve; });
   persistence.inspect = async id => {
@@ -905,7 +905,7 @@ console.log('\n[2] GET /state');
   assert(body.metadataStatus === 'ready', 'state reports ready metadata');
   assert(body.sessions.length === 3, `three archived sessions listed (got ${body.sessions.length})`);
   const a = body.sessions.find((s) => s.id === 'session-a');
-  assert(a.title === '改名后的归档', `last title event wins (got "${a.title}")`);
+  assert(a.title === null, 'archive list does not read titles without the Host projection');
   assert(a.createdAt === 1786726311605, 'createdAt carried from the header');
   assert(a.workspaceId === 'ws-1' && a.workspaceTitle === '项目一', 'workspace resolved from accounting slot');
   assert(Array.isArray(a.tags) && a.tags.length === 1 && a.tags[0] === 'important', 'persisted metadata tags are included');
@@ -923,10 +923,12 @@ console.log('\n[2-title-sync] official rename updates cached archive titles');
     for (const [name, listener] of listeners) if (name === 'session/event') listener({ header: { id } }, { type: 'session/title', data: { title } });
   };
   emitTitle('session-a', 'Official renamed archive');
-  const renamed = await call(routes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
-  assert(renamed.json().sessions.find(row => row.id === 'session-a').title === 'Official renamed archive',
-    'official rename replaces cached title even before persisted events catch up');
-  assert(renamed.json().sessions.find(row => row.id === 'session-b').title === 'Beta chat', 'rename leaves other session titles unchanged');
+  const titleRequest = (ids) => call(routes, '/plugins/dsh-archived-chats/search', mockReq('POST', { 'x-dsh-archived-chats': '1' },
+    JSON.stringify({ query: '改', sessionIds: ids, includeTitles: true })));
+  const renamed = await titleRequest(['session-a', 'session-b']);
+  assert(renamed.json().titles.find(row => row.sessionId === 'session-a').title === 'Official renamed archive',
+    'official rename replaces exact cached title even before persisted events catch up');
+  assert(renamed.json().titles.find(row => row.sessionId === 'session-b').title === 'Beta chat', 'rename leaves other session titles unchanged');
   emitTitle('session-a', '改名后的归档');
 
   const raceId = 'rename-during-title-read';
@@ -940,11 +942,11 @@ console.log('\n[2-title-sync] official rename updates cached archive titles');
     await new Promise(resolve => { releaseRead = resolve; });
     return { meta: { id: raceId }, events: [{ type: 'session/title', data: { title: 'Old disk title' } }] };
   };
-  const pending = call(routes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
+  const pending = titleRequest([raceId]);
   await waitUntil(() => reading);
   emitTitle(raceId, 'New official title'); releaseRead?.();
   const settled = await pending;
-  assert(settled.json().sessions.find(row => row.id === raceId).title === 'New official title', 'in-flight old title read cannot overwrite a newer official rename');
+  assert(settled.json().titles.find(row => row.sessionId === raceId).title === 'New official title', 'in-flight old title read cannot overwrite a newer official rename');
   persistence.inspect = originalInspect;
   workspaceState.archivedSessionIds = workspaceState.archivedSessionIds.filter(id => id !== raceId);
   headerRows.splice(headerRows.findIndex(row => row.id === raceId), 1);
@@ -1120,7 +1122,7 @@ console.log('\n[7] delete fails without a resolvable physical location');
   registry.sessionPaths.set(id, join(tmp, id));
   registry.invalidSessionPaths.set(id, 'temporary parse warning');
   const warmed = await call(routes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
-  assert(warmed.json().sessions.some((session) => session.id === id && session.title === 'Cached before failed delete'), 'fixture warms the title cache before deletion');
+  assert(warmed.json().sessions.some((session) => session.id === id && session.title === null), 'listing without a Host projection keeps the row without opening its log');
   headerRows.splice(headerRows.indexOf(header), 1);
   delete events[id];
   const list = persistence.list;
@@ -1137,7 +1139,7 @@ console.log('\n[7] delete fails without a resolvable physical location');
   assert(!readPendingStore().includes(id), 'cold unconfirmed delete introduces no pending marker');
   assert(registry.headers.has(id) && registry.sessionPaths.has(id) && registry.invalidSessionPaths.has(id), 'unconfirmed delete retains every registry index');
   const afterFailure = await call(routes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
-  assert(afterFailure.json().sessions.some((session) => session.id === id && session.title === 'Cached before failed delete'), 'unconfirmed delete retains the cached title when persistence remains unavailable');
+  assert(afterFailure.json().sessions.some((session) => session.id === id && session.title === null), 'unconfirmed delete retains the row when persistence remains unavailable');
   workspaceState.archivedSessionIds = workspaceState.archivedSessionIds.filter((sessionId) => sessionId !== id);
   registry.headers.delete(id);
   registry.sessionPaths.delete(id);
@@ -5611,8 +5613,12 @@ console.log('\n[18] host half — modern persistence reads work while unsupporte
   });
 
   const state = await call(modernRoutes, '/plugins/dsh-archived-chats/state', mockReq('GET', {}));
-  assert(state.status === 200 && state.json().sessions[0]?.title === 'Modern persisted title',
-    `modern handle inspection powers archive reads (got ${state.status})`);
+  assert(state.status === 200 && state.json().sessions[0]?.title === null && reads === 0,
+    'modern archive list without a Host projection opens no handles');
+  const titles = await call(modernRoutes, '/plugins/dsh-archived-chats/search', mockReq('POST', { 'x-dsh-archived-chats': '1' },
+    JSON.stringify({ query: 'M', sessionIds: [id], includeTitles: true })));
+  assert(titles.status === 200 && titles.json().titles?.[0]?.title === 'Modern persisted title',
+    'explicit archive title search still inspects the modern handle');
   const stats = await call(modernRoutes, '/plugins/dsh-archived-chats/stats', mockReq('GET', {}));
   assert(stats.status === 200 && stats.json().sessions[id]?.status === 'unavailable',
     'modern read-only persistence reports physical storage measurement unavailable');
@@ -5980,7 +5986,12 @@ console.log('\n[search] archive scope and request lifecycle');
     if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
     if (path.endsWith('/search')) {
       const body = JSON.parse(options.body); requests.push({ ...body, signal: options.signal });
-      const response = ok({ hits: body.sessionIds.map(sessionId => ({ sessionId, matches: [{ seq: 310, excerpt: `${body.query} body ${sessionId}` }] })), skipped: [] });
+      const response = ok({
+        hits: body.query === 'x' ? [] : body.sessionIds.map(sessionId => ({ sessionId, matches: [{ seq: 310, excerpt: `${body.query} body ${sessionId}` }] })),
+        titles: body.includeTitles && body.query === 'x' && body.sessionIds.includes('scope-131')
+          ? [{ sessionId: 'scope-131', title: 'x exact cold title' }] : [],
+        skipped: [],
+      });
       if (delaySearch) return new Promise(resolve => { releaseSearch = () => resolve(response); });
       return response;
     }
@@ -6038,7 +6049,8 @@ console.log('\n[search] archive scope and request lifecycle');
   assert(filterRequest.signal.aborted, 'filter change aborts a running batch before scheduling another');
   delaySearch = false; await new Promise(resolve => setTimeout(resolve, 330));
   const beforeShort = requests.length; search('x'); await settle(330);
-  assert(requests.length === beforeShort, 'a one-character query keeps metadata matching without body requests');
+  assert(requests.length > beforeShort && requests.slice(beforeShort).every(body => body.includeTitles && body.query === 'x'), 'single-character archives request bounded title-only batches');
+  assert(elementText(render()).includes('x exact cold title') && !collectElements(render()).some(el => el.props?.className === 'dac-row-snippet'), 'exact title-only hits render without conversation snippets');
   harness.unmount(); globalThis.fetch = savedFetch; Object.assign(moduleTable.react, savedHooks);
 }
 
