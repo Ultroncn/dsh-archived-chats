@@ -4,7 +4,7 @@ Current source removes the previous recovery UI and keeps explicit permanent-del
 
 English · [简体中文](USER_GUIDE.zh-CN.md) · [Back to README](../README.en.md)
 
-Archive Management provides a place to browse and manage DSH's archived chats, plus workspace bulk archiving. This document describes version 2.0.9, with native integration coverage for DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2`. See the [changelog](../CHANGELOG.md) for release history. For interfaces and data formats, see the [architecture](ARCHITECTURE.en.md).
+Archive Management provides a place to browse and manage DSH's archived chats, plus workspace bulk archiving. This document describes version 2.0.10, with native integration coverage for DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2`. See the [changelog](../CHANGELOG.md) for release history. For interfaces and data formats, see the [architecture](ARCHITECTURE.en.md).
 
 The interface has four tabs, Archived, Unarchived, Origins & Branches, and About.
 
@@ -76,7 +76,7 @@ After confirming an archive, full success closes the dialog and uses the Host's 
 
 Both Archived and Unarchived search titles, session IDs, workspaces, tags, notes, messages, and tool results. Each tab searches only its own list: Archived searches archived chats, and Unarchived searches unarchived chats. Results and management actions stay within that tab. Running chats are read afresh on each scan or preview; search is not continuously updated while text streams. Filter by type, workspace, and tag; sort by time or title. Content matches show excerpts. Long workspace titles wrap to remain fully visible. Click a workspace heading row to expand or collapse its chats. A folder appears at rest; hover highlights the whole row and replaces the folder with a filled triangle indicating its expanded state. Moving the pointer away restores the folder; the row background stays highlighted only while its menu is open. Group collapse state is saved in the browser.
 
-**Archived** takes list titles from the Host, without opening every chat log. A saved title may be older than the latest rename. If no title is available, the row shows **Untitled**. Searching or opening a preview can still read the title from the original log.
+**Archived** takes list titles from the Host, without opening every chat log. A saved title may be older than the latest rename. If no title is available, the row shows **Untitled chat**. Searching or opening a preview can still read the title from the original log.
 
 Content search starts when the trimmed query contains at least two Unicode characters. Workspace, type, and tag filters determine the candidates before requests begin. The client searches 20 candidates per batch; the API accepts at most 100 explicit candidate IDs per request. Results appear progressively, with separate counts for processed candidates/total, body-matched chats, displayed chats, and failed chats. Displayed chats combine metadata and body matches without counting a chat twice; these counts describe chats, not snippets. A completed scan covers the selected candidates within the projection limits; it has no 100-match total cap. Each matching chat shows up to three snippets. Shorter queries still match list metadata. On Archived, a one-character query also checks titles from the logs, without searching messages.
 

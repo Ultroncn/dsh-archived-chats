@@ -4,6 +4,18 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
+## 2.0.10 — 2026-12-01
+
+### 中文
+
+- 修复冷启动打开「已归档」列表时逐个读取全部聊天日志的问题。列表直接使用宿主的标题投影，不再为填充列表打开会话日志。
+- 已归档搜索为明确候选批次补充读取日志中的准确标题；输入单个字符时仅核对标题、不扫描会话正文。预览和导出继续读取原始会话日志。
+
+### English
+
+- Fix slow cold-start Archived loading caused by reading every archived chat log for its title. The list now uses the Host's saved title projections without opening session logs.
+- Archived search batches also check exact titles from logs, and one-character queries check titles without scanning message bodies. Previews and exports continue to read the original session logs.
+
 ## 2.0.9 — 2026-11-30
 
 ### 中文
