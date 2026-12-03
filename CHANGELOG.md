@@ -4,6 +4,16 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
+## 2.0.11 — 2026-12-03
+
+### 中文
+
+- 确认会话文件已永久删除后，插件会在 `api-session/removed` 通知中标明 `deleted`。删除当前聊天后自动回到新会话、归档页保持打开，都需要 DSH 宿主配套更新。
+
+### English
+
+- After confirming that a chat's files have been permanently deleted, the plugin marks the `api-session/removed` notification with `deleted`. Returning to a new chat while keeping Archive Management open requires a corresponding DSH Host update.
+
 ## 2.0.10 — 2026-12-01
 
 ### 中文
