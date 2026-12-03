@@ -117,6 +117,8 @@ Tags and notes remain local. Unarchiving preserves them; completed permanent del
 
 Deletion requires explicit confirmation and is irreversible after completion. Archived and Unarchived share one deletion policy. Selected chats and their transitive subagent descendants are deleted. Independent forks are preserved. Row, workspace, and global confirmations show selected chats, additional subagents, and the total. Confirmation stays disabled until scope loading completes.
 
+After confirming that a chat's files are gone, the plugin notifies the Host of its permanent deletion. Hosts that support this notification can close the deleted chat if it is open.
+
 **Data covered by deletion**
 
 - Each target's verified exclusive session directory is removed, including its logs and files within that directory. Corresponding workspace membership, archive records, Host session indexes, plugin tags, notes, and provenance records are also cleared.
