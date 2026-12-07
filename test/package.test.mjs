@@ -11,6 +11,16 @@ const read = (path) => readFileSync(join(root, path), 'utf8');
 const packageManifest = JSON.parse(read('package.json'));
 const packageLock = JSON.parse(read('package-lock.json'));
 const packageVersion = packageManifest.version;
+const publicReadmes = [
+  'README.md',
+  'README.en.md',
+  'README.ja.md',
+  'README.es.md',
+  'README.fr.md',
+  'README.de.md',
+  'README.ru.md',
+  'README.pt-BR.md',
+];
 const declaredScreenshots = JSON.parse(read('screenshots.json'));
 const publicRoutes = [
   'GET  /plugins/dsh-archived-chats/about',
@@ -152,14 +162,61 @@ test('user-facing docs state the same declared Host range as the manifest', () =
   const declaredRange = packageManifest.dsh?.engines?.dsh;
   assert(declaredRange, 'manifest declares no DSH range');
   for (const path of [
-    'README.en.md',
-    'README.md',
+    ...publicReadmes,
     'docs/USER_GUIDE.md',
     'docs/USER_GUIDE.zh-CN.md',
     'docs/ARCHITECTURE.en.md',
     'docs/ARCHITECTURE.md',
   ]) {
     assert(read(path).includes(declaredRange), `${path} states a stale declared Host range`);
+  }
+});
+
+test('all public overviews identify the current version and backend requirements', () => {
+  const alphaFixture = JSON.parse(read('test/fixtures/native-host-0.2.3-alpha.2/package.json'));
+  const nodeRange = alphaFixture.engines?.node;
+  assert(nodeRange, 'alpha Host fixture declares no Node.js requirement');
+  for (const path of publicReadmes) {
+    const contents = read(path);
+    const documentedVersion = contents.match(/^> .*?\b(\d+\.\d+\.\d+(?:-[\w.-]+)?(?:\+[\w.-]+)?)\b/m)?.[1];
+    assert.equal(documentedVersion, packageVersion, `${path} describes a stale plugin version`);
+    // These markers guard against omitting the backend/Host requirements when
+    // translating. The meaning of each localized limitation still needs review.
+    for (const requirement of ['JSONL', 'SQLite', nodeRange]) {
+      assert(contents.includes(requirement), `${path} omits ${requirement}`);
+    }
+  }
+});
+
+test('all public overviews list the native Host versions selected by CI', () => {
+  const fixtures = new Set([...read('.github/workflows/ci.yml')
+    .matchAll(/^\s*fixture:\s*(native-host[\w.-]*)\s*$/gm)].map(match => match[1]));
+  assert(fixtures.size > 0, 'CI native Host fixture inventory is empty');
+  for (const fixture of fixtures) {
+    const manifest = JSON.parse(read(`test/fixtures/${fixture}/package.json`));
+    const version = manifest.dependencies?.['@deepseek-ai/dsh-session'];
+    assert(version, `${fixture} declares no Host session version`);
+    for (const path of publicReadmes) {
+      assert(read(path).includes('`' + version + '`'), `${path} omits tested Host ${version}`);
+    }
+  }
+});
+
+test('demo image captions stay synchronized and absent recordings remain commented', () => {
+  const storyboard = read('assets/demo/README.md');
+  const imagePattern = /<img\b[^>]*src="assets\/demo\/quick-recall\.gif"[^>]*>/g;
+  for (const [path, locale] of [['README.md', 'zh-CN'], ['README.en.md', 'en']]) {
+    const contents = read(path);
+    const images = contents.match(imagePattern) ?? [];
+    assert.equal(images.length, 1, `${path} must have one demo image slot`);
+    const caption = storyboard.split(/\r?\n/)
+      .find(line => line.startsWith(`| ${locale} |`))?.split('|')[2]?.trim();
+    assert(caption, `missing ${locale} demo caption`);
+    assert.equal(images[0].match(/\balt="([^"]*)"/)?.[1], caption, `${path} demo caption differs`);
+    if (!existsSync(join(root, 'assets/demo/quick-recall.gif'))) {
+      const visible = contents.replace(/<!--[\s\S]*?-->/g, '');
+      assert.equal((visible.match(imagePattern) ?? []).length, 0, `${path} exposes an absent demo image`);
+    }
   }
 });
 
