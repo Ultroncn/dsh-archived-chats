@@ -36,11 +36,11 @@ Archive Management adds conversation search, organization and backups to DeepSee
 
 <!-- Demo slot · recording pending: assets/demo/quick-recall.gif (spec and shot list in assets/demo/README.md)
 <p align="center">
-  <img src="assets/demo/quick-recall.gif" alt="Find an archived answer in 30 seconds: search, preview the matching turn, jump back to the chat" width="100%">
+  <img src="assets/demo/quick-recall.gif" alt="Search archived chats, locate matching messages, and read their context in a read-only preview." width="100%">
 </p>
 -->
 
-> This document describes version 2.0.11. Previous recovery features are removed, with explicit retries for permanent-deletion tasks.
+> This document describes version 2.0.12. Previous recovery features are removed, with explicit retries for permanent-deletion tasks.
 
 ## Install and open
 

@@ -36,11 +36,11 @@
 
 <!-- 场景演示位 · 待录制：assets/demo/quick-recall.gif（规格与分镜见 assets/demo/README.md）
 <p align="center">
-  <img src="assets/demo/quick-recall.gif" alt="30 秒内搜索归档、预览命中轮次并跳回原对话" width="100%">
+  <img src="assets/demo/quick-recall.gif" alt="搜索归档会话，定位命中消息并在只读预览中查看上下文。" width="100%">
 </p>
 -->
 
-> 本文描述 2.0.11，旧恢复功能已移除，永久删除支持任务重试。
+> 本文描述 2.0.12，旧恢复功能已移除，永久删除支持任务重试。
 
 <a name="install-and-open"></a>
 
