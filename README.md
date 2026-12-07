@@ -34,6 +34,12 @@
 - **可迁移备份：** 导出和导入 JSON + Markdown ZIP；导入前预览，跳过已有 ID，不覆盖现有数据。
 - **会话溯源：** 只读的「来源与分支」视图查看所有工作区中已归档、未归档会话的来源、分叉和子代理关系。
 
+<!-- 场景演示位 · 待录制：assets/demo/quick-recall.gif（规格与分镜见 assets/demo/README.md）
+<p align="center">
+  <img src="assets/demo/quick-recall.gif" alt="30 秒内搜索归档、预览命中轮次并跳回原对话" width="100%">
+</p>
+-->
+
 > 本文描述 2.0.11，旧恢复功能已移除，永久删除支持任务重试。
 
 <a name="install-and-open"></a>
