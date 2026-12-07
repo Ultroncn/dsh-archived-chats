@@ -139,6 +139,8 @@ test('state exposes legacy committed deletion recovery without removing session 
 
 test('unified deletion requires a current preview and clears the real session directory', async t => {
   const f = await fixture(t);
+  const notifications = [];
+  f.services.emit = (...args) => notifications.push(args);
   const request = { source: 'archive', sessions: [{ sessionId: 'chat-a', createdAt: 10 }] };
   const preview = await f.call('/deletion/preview', request);
   assert.equal(preview.status, 200);
@@ -147,13 +149,16 @@ test('unified deletion requires a current preview and clears the real session di
   const invalid = await f.call('/deletion/execute', { ...request, permanent: true, fingerprint: 'stale' });
   assert.equal(invalid.status, 409);
   assert.equal(await exists(f.path), true);
+  assert.deepEqual(notifications, []);
   const deleted = await f.call('/deletion/execute', { ...request, permanent: true, fingerprint: preview.body.plan.fingerprint });
   assert.equal(deleted.status, 200);
   assert.deepEqual(deleted.body.deleted, ['chat-a']);
   assert.equal(await exists(f.path), false);
+  assert.deepEqual(notifications, [['api-session/removed', 'chat-a', 'deleted']]);
   const replayed = await f.call('/deletion/execute', { ...request, permanent: true, fingerprint: preview.body.plan.fingerprint });
   assert.equal(replayed.status, 200);
   assert.deepEqual(replayed.body, deleted.body);
+  assert.equal(notifications.length, 1);
 });
 
 test('unified deletion rejects stale selection identities and cross-scope roots', async t => {
@@ -462,9 +467,9 @@ test('failed workspace detach keeps archive protection and deletion intent until
   };
   f.registry.list = () => [workspace];
   const notifications = [];
-  f.services.emit = (name, id) => {
+  f.services.emit = (...args) => {
     assert.equal(existsSync(f.path), false);
-    notifications.push([name, id]);
+    notifications.push(args);
   };
   const result = await permanentlyDelete(f);
   assert.equal(result.body.failed.length, 1);
@@ -487,7 +492,7 @@ test('failed workspace detach keeps archive protection and deletion intent until
   assert.deepEqual(JSON.parse(await readFile(join(f.data, 'pending-deletions.json'), 'utf8')).ids, []);
   assert.equal(await f.trash.get('chat-a'), null);
   assert.deepEqual(notifications, [
-    ['api-session/removed', 'chat-a'], ['api-session/removed', 'chat-a'],
+    ['api-session/removed', 'chat-a', 'deleted'], ['api-session/removed', 'chat-a', 'deleted'],
   ]);
 });
 

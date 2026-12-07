@@ -4,7 +4,7 @@ Current source removes the previous recovery UI and keeps explicit permanent-del
 
 English · [简体中文](USER_GUIDE.zh-CN.md) · [Back to README](../README.en.md)
 
-Archive Management provides a place to browse and manage DSH's archived chats, plus workspace bulk archiving. This document describes version 2.0.10, with native integration coverage for DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2`. See the [changelog](../CHANGELOG.md) for release history. For interfaces and data formats, see the [architecture](ARCHITECTURE.en.md).
+Archive Management provides a place to browse and manage DSH's archived chats, plus workspace bulk archiving. This document describes version 2.0.11, with native integration coverage for DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2`. See the [changelog](../CHANGELOG.md) for release history. For interfaces and data formats, see the [architecture](ARCHITECTURE.en.md).
 
 The interface has four tabs, Archived, Unarchived, Origins & Branches, and About.
 
@@ -116,6 +116,8 @@ Tags and notes remain local. Unarchiving preserves them; completed permanent del
 ## Permanent deletion and retries
 
 Deletion requires explicit confirmation and is irreversible after completion. Archived and Unarchived share one deletion policy. Selected chats and their transitive subagent descendants are deleted. Independent forks are preserved. Row, workspace, and global confirmations show selected chats, additional subagents, and the total. Confirmation stays disabled until scope loading completes.
+
+After confirming that a chat's files are gone, the plugin notifies the Host of its permanent deletion. Hosts that support this notification can close the deleted chat if it is open.
 
 **Data covered by deletion**
 
