@@ -2,7 +2,7 @@
 
 English · [中文](ARCHITECTURE.md) · [User guide](USER_GUIDE.md)
 
-This document describes the interfaces and behavior of version 2.0.12. Native integration tests cover DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5`, `0.2.3-alpha.2` and `0.3.0-rc.1`. See the [changelog](../CHANGELOG.md) for release history. Runtime code is the authority for interfaces and behavior; user-facing documentation should agree with it.
+This document describes the interfaces and behavior of version 2.0.13. Native integration tests cover DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5`, `0.2.3-alpha.2` and `0.3.0-rc.1`. See the [changelog](../CHANGELOG.md) for release history. Runtime code is the authority for interfaces and behavior; user-facing documentation should agree with it.
 
 The default JSONL backend covers archive/unarchive, ZIP export/restore, permanent deletion and failure rollback. `0.2.3-alpha.2` and `0.3.0-rc.1` require Node.js `^24.22.3 || >=26.13.1`. The optional SQLite backend is tested for inventory, preview, archive/unarchive and ZIP export. The Host has no rollback-safe import or per-session deletion API for this shared store, so the plugin refuses ZIP restore and permanent deletion while preserving existing data and backups. Native tests use real persistence components with simulated workspace/routes. Published client packages for `0.2.2-rc.5`, `0.2.3-alpha.2` and `0.3.0-rc.1` also have four mandatory contract checks each in Ubuntu CI, covering module loading, control rendering, settings registration and disposal. These checks omit CSS/layout and are not a full Web UI acceptance test.
 
@@ -88,7 +88,7 @@ Metadata and deletion-task writes are serialized and published through temporary
 
 The Host owns archive operations, notice timing and Undo. The plugin extends the official `workspace.toast` slot with a View action that opens Archive Management; archive operations still call `workspaces.archiveSession`. Plugin archive success reuses the optional UI primitives `Toast`, which owns timing and positioning; older Hosts without it keep the result dialog open.
 
-The client registers only `settings.section`. Its Unarchived conversation list lives in **Settings → Archive Management / 设置 → 归档管理**, without depending on a workspace-menu extension. Official `workspaces.list.subscribe` updates synchronize Archived and Unarchived.
+The client registers the page through `settings.section` and supplies its navigation icon through the optional `settings.section.icon` slot. Older Hosts keep their default icon. Its Unarchived conversation list lives in **Settings → Archive Management / 设置 → 归档管理**, without depending on a workspace-menu extension. Official `workspaces.list.subscribe` updates synchronize Archived and Unarchived.
 
 1. List all registered workspace and ungrouped conversations in Unarchived, excluding archived, pending deletion, and subagent rows. Bulk archive uses the same exclusions and rechecks them inside the lifecycle lock and after asynchronous inspection. Use `readSession` for cold forks and preserve metadata.
 2. Individual archiving binds `sessionIds`; workspace and global actions cover complete workspaces regardless of search or filters. A stale individual target fails rather than expanding scope.

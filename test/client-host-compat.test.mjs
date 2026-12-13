@@ -21,7 +21,7 @@ if (moduleRoot) {
 
 // In 0.3 the React provider and primitives are browser rows. Run their
 // published bundles in one realm, with the same three shell seeds as Web.
-async function loadBrowserHost(root) {
+async function loadBrowserHost(root, isolated = false) {
   const require = createRequire(join(root, '__client-contract.cjs'));
   const { JSDOM } = require('jsdom');
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
@@ -48,10 +48,19 @@ async function loadBrowserHost(root) {
     if (dir === pkgRoot('ui-react')) {
       for (const file of await readdir(lib)) if (/^client\..+\.js$/.test(file)) await evaluate(join(lib, file));
     }
-    await evaluate(join(lib, 'client.js'));
+    if (pkg.name === 'dsh-archived-chats' && isolated) {
+      // Use a separate JS realm for the plugin. The published Host still
+      // controls resolution, ownership, activation and the modal layer stack.
+      assert.notEqual(pkg.dsh.client.immediately, true, 'immediate modules cannot opt into script isolation');
+      rows.at(-1).isolation = 'scriptandstyle';
+      const doc = dom.window.document;
+      const frame = doc.body.appendChild(doc.createElement('iframe'));
+      frame.contentWindow.__ModuleLoader__ = target;
+      frame.contentWindow.eval(await readFile(join(lib, 'client.js'), 'utf8'));
+    } else await evaluate(join(lib, 'client.js'));
   }
   const system = loader.createClientModuleSystem(target, { id: bootstrap.id, exports: loader }, {
-    boot: { rev: 'test', entries: rows, batches: [{ phase: 'bootstrap', url: 'boot.js', rev: '1', entries: rows.map(row => row.id) }] },
+    boot: { rev: 'test', entries: rows, batches: [{ phase: 'bootstrap', url: 'boot.js', rev: '1', entries: rows.filter(row => !row.isolation).map(row => row.id) }] },
     staticModules: [{ id: '@deepseek-ai/cordis', factory: () => cordis }, { id: 'zod', factory: () => require('zod') },
       store.__$dsh_client_module_manifest],
     loadBundle: () => assert.fail('The isolated contract must not fetch a browser bundle'),
@@ -150,6 +159,13 @@ test('published Host module loader accepts and materializes the plugin lazy-CJS 
   const system = host.system ?? await legacySystem(t);
   const entry = await system.import('dsh-archived-chats/client');
   assert.equal(typeof entry.apply, 'function');
+  if (host.settings) {
+    const current = Array.from(system.activeRecords()).find(record => record.exports === entry);
+    assert.match(current.meta().stylesheets['archive.css'].text(), /\.dac-preview-feed\{/);
+    assert.equal(entry.__test.resolvePreviewPrimitives(() => host.primitives).UserMessageBubble,
+      host.primitives.UserMessageBubble);
+    assert.ok(host.primitives.UserMessageBubble);
+  }
   assert.deepEqual(Array.from(entry.inject), ['slots', 'locale']);
   assert.equal(entry.__test.HostButton({ children: 'Archive' }).type, host.primitives.Button);
   assert.equal(await system.import('dsh-archived-chats'), entry, 'Host caches the same materialized entry');
@@ -172,6 +188,11 @@ test('published Host primitives render archive controls with their real React im
   assert.match(buttonMarkup, /<button\b/);
   assert.match(buttonMarkup, /disabled=""/);
   assert.match(buttonMarkup, />Archive<\/button>/);
+  for (const className of ['dac-iconbtn', 'dac-lineage-copy']) {
+    const control = api.HostButton({ className, 'aria-label': 'Copy', children: host.React.createElement('svg', { width: 16 }) });
+    assert.equal(control.props.size, 'sm');
+    assert.match(render(control), /class="[^"]*\bdac-native-control dac-native-iconbtn\b/);
+  }
   const input = api.HostInput({ type: 'text', defaultValue: 'release check', 'aria-label': 'Tags' });
   assert.equal(input.type, primitives.Input);
   const inputMarkup = render(input);
@@ -179,28 +200,28 @@ test('published Host primitives render archive controls with their real React im
   assert.match(inputMarkup, /value="release check"/);
 });
 
-async function runtime(t) {
-  const ctx = new host.Context();
+async function runtime(t, client = host) {
+  const ctx = new client.Context();
   t.after(() => ctx.fiber.dispose());
-  new host.SlotRegistry(ctx);
-  const locale = new host.LocaleRuntime(ctx);
+  new client.SlotRegistry(ctx);
+  const locale = new client.LocaleRuntime(ctx);
   ctx.provide('locale', locale);
   const slots = ctx.get('slots');
   slots.register({ name: 'root', children: {
-    ...(host.settings ? {} : { 'settings.section': { kind: 'list', scope: 'root' } }),
+    ...(client.settings ? {} : { 'settings.section': { kind: 'list', scope: 'root' } }),
     'workspace.toast': { kind: 'keyed', scope: 'root' },
     'sidebar.settings': { kind: 'single', scope: 'root' },
   } }, () => null);
-  if (host.settings) {
+  if (client.settings) {
     // Let the published settings plugin own the section and navigation store.
     // Supply only the surrounding shell services, without a remote connection.
     const services = {
       connection: {}, remote: { $host: { isLoopback: false }, settings: {} }, 'remote.settings': {}, configForms: {},
-      shortcuts: { register: () => () => {}, catalog: {} }, modules: host.system,
+      shortcuts: { register: () => () => {}, catalog: {} }, modules: client.system,
       remoteAccess: { whenAccess: (id, callback) => callback() },
     };
     for (const [key, service] of Object.entries(services)) ctx.provide(key, service);
-    await ctx.plugin(host.settings).await();
+    await ctx.plugin(client.settings).await();
     assert.equal(slots.entriesOfSlot('settings.section')[0].options.id, 'general');
     const shell = slots.entriesOfSlot('sidebar.settings')[0].store.create();
     return { ctx, slots, locale, shell };
@@ -216,6 +237,13 @@ test('published Cordis, slot registry and locale activate and unload the archive
   const sections = slots.entriesOfSlot('settings.section');
   assert.equal(sections.length, before.length + 1);
   const archive = sections.find(row => row.options.id === 'archived-chats');
+  const archiveIcon = () => slots.entriesOfSlot('settings.section.icon').find(row => row.options.id === archive.options.id);
+  if (host.settings) {
+    const icon = archiveIcon().component({ size: 16, active: true });
+    assert.equal(icon.type, host.primitives.IconArchiveOutlineMedium);
+    assert.equal(icon.props.size, 16);
+    assert.match(host.render(icon), /<svg\b/);
+  }
   assert.equal(archive.options.label(), 'Archive Management');
   locale.setLocale('zh');
   assert.equal(archive.options.label(), '归档管理');
@@ -224,8 +252,36 @@ test('published Cordis, slot registry and locale activate and unload the archive
   await injected.refreshWorkspaceArchiveConsumers();
   await fiber.dispose();
   assert.deepEqual(slots.entriesOfSlot('settings.section').map(row => row.options.id), before);
+  if (host.settings) {
+    assert.equal(archiveIcon(), undefined);
+    await verifyScopedDialog(t);
+  }
   assert.equal(locale.bind(host.plugin.SETTINGS_NS)('nav'), 'nav');
 });
+
+async function verifyScopedDialog(t) {
+  const client = await loadBrowserHost(resolve(moduleRoot), true);
+  const { ctx, slots } = await runtime(t, client);
+  const fiber = ctx.plugin(client.plugin);
+  await fiber.await();
+  const entry = slots.entriesOfSlot('settings.section').find(row => row.options.id === 'archived-chats');
+  const record = Array.from(client.system.activeRecords()).find(row => row.exports === client.plugin);
+  assert.equal(record.isolation.style, true);
+  assert.equal(record.isolation.script, true);
+  assert.match(record.meta().stylesheets['archive.css'].text(), /\.dac-preview-dialog\{/);
+  // A raw body portal loses the scoped stylesheet. Verify that the settings
+  // section supplies its document portal to dialogs, retaining Host controls.
+  const h = client.React.createElement;
+  const Portal = ({ children }) => h('section', { 'data-probe': 'scoped' }, children);
+  const provider = entry.component({ useDocumentPortal: () => Portal });
+  const content = h(client.plugin.__test.HostModal, { title: 'Archive', className: 'dac-confirm-overlay', onClick() {} },
+    h(client.primitives.UserMessageBubble, null, 'Scoped preview'));
+  const markup = client.render(client.React.cloneElement(provider, {}, content));
+  assert.match(markup, /data-probe="scoped"/);
+  assert.match(markup, /Scoped preview/);
+  assert.match(markup, /data-shortcut-modal="dsh-archived-chats"/);
+  await fiber.dispose();
+}
 
 test('published slot registry accepts the archive toast shadow and releases it on plugin unload', { skip }, async t => {
   const { ctx, slots, shell } = await runtime(t);
