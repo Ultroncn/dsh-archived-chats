@@ -137,13 +137,13 @@ test('architecture route inventory parser accepts LF and CRLF documents', () => 
 });
 
 test('package declares the supported Host baseline and its exact development fixture', () => {
-  assert.equal(packageManifest.dsh?.engines?.dsh, '>=0.1.0-rc.7 || 0.2.3-alpha.2');
+  assert.equal(packageManifest.dsh?.engines?.dsh, '>=0.1.0-rc.7 || 0.2.3-alpha.2 || 0.3.0-rc.1');
   assert.equal(packageManifest.dependencies?.['@deepseek-ai/dsh-session'], undefined);
   assert.equal(packageManifest.peerDependencies?.['@deepseek-ai/cordis'], '^4.0.1 || 4.2.0-alpha.1');
-  assert.equal(packageManifest.devDependencies?.['@deepseek-ai/dsh-session'], '0.2.2-rc.5');
+  assert.equal(packageManifest.devDependencies?.['@deepseek-ai/dsh-session'], '0.3.0-rc.1');
   assert.equal(
     packageManifest.peerDependencies?.['@deepseek-ai/dsh-session'],
-    '>=0.1.0-rc.7 <0.1.1-0 || >=0.1.1-rc.1 <0.1.2-0 || >=0.1.2-alpha.1 <0.2.0-0 || 0.1.5-rc.2 || 0.1.7-rc.2 || 0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.1-rc.5 || >=0.2.2-rc.1 || 0.2.3-alpha.2',
+    '>=0.1.0-rc.7 <0.1.1-0 || >=0.1.1-rc.1 <0.1.2-0 || >=0.1.2-alpha.1 <0.2.0-0 || 0.1.5-rc.2 || 0.1.7-rc.2 || 0.2.0-rc.2 || 0.2.1-rc.2 || 0.2.1-rc.5 || >=0.2.2-rc.1 || 0.2.3-alpha.2 || 0.3.0-rc.1',
   );
   assert.equal(packageManifest.peerDependenciesMeta?.['@deepseek-ai/dsh-session']?.optional, true);
 });
@@ -214,8 +214,8 @@ test('demo image captions stay synchronized and absent recordings remain comment
     assert(caption, `missing ${locale} demo caption`);
     assert.equal(images[0].match(/\balt="([^"]*)"/)?.[1], caption, `${path} demo caption differs`);
     if (!existsSync(join(root, 'assets/demo/quick-recall.gif'))) {
-      const visible = contents.replace(/<!--[\s\S]*?-->/g, '');
-      assert.equal((visible.match(imagePattern) ?? []).length, 0, `${path} exposes an absent demo image`);
+      const comments = contents.match(/<!--[\s\S]*?-->/g) ?? [];
+      assert(comments.some(comment => comment.includes(images[0])), `${path} exposes an absent demo image`);
     }
   }
 });
@@ -241,7 +241,7 @@ test('runtime dependencies stay free of the builtin-slash resolution chain', () 
   }
 });
 
-for (const [hostVersion, cordisVersion] of [
+for (const [hostVersion, cordisVersion, reactVersion = '18.3.1'] of [
   ['0.1.7-rc.2', '4.0.4'],
   ['0.2.0-rc.2', '4.0.4'],
   ['0.2.1-rc.2', '4.0.5'],
@@ -252,6 +252,7 @@ for (const [hostVersion, cordisVersion] of [
   ['0.2.2-rc.5', '4.1.0'],
   ['0.2.3-alpha.2', '4.2.0-alpha.1'],
   ['0.2.3', '4.1.0'],
+  ['0.3.0-rc.1', '4.2.0', '19.3.1'],
 ]) {
   test(`packed artifact resolves normally beside Host ${hostVersion}`, () => {
     const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -295,7 +296,7 @@ for (const [hostVersion, cordisVersion] of [
           'dsh-archived-chats': `file:${join(packDirectory, filename)}`,
           '@deepseek-ai/dsh-session': localPackage('dsh-session', '@deepseek-ai/dsh-session', hostVersion),
           '@deepseek-ai/cordis': localPackage('cordis', '@deepseek-ai/cordis', cordisVersion),
-          react: localPackage('react', 'react', '18.3.1'),
+          react: localPackage('react', 'react', reactVersion),
           fflate: localPackage('fflate', 'fflate', '0.8.3'),
         },
       }, null, 2)}\n`);

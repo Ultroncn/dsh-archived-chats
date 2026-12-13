@@ -35,7 +35,7 @@ async function loadLockedHost(fixtureRoot) {
     loaded.push(`${name}@${installed.version}`);
   }
   if (loaded.length === 0) throw new Error('native fixture declares no Host dependencies');
-  return loaded;
+  return { host: loaded, nativeTestCount: fixture.nativeTestCount ?? 9 };
 }
 
 function summary(output, label) {
@@ -47,10 +47,10 @@ function summary(output, label) {
 export async function runNativeIntegration(args = process.argv.slice(2)) {
   const fixtureRoot = resolve(option(args, '--fixture-root', join(repositoryRoot, 'test', 'fixtures', 'native-host')));
   const testFile = resolve(option(args, '--test-file', join(repositoryRoot, 'test', 'backup-roundtrip.test.mjs')));
-  const expectedTests = Number(option(args, '--expected-tests', '9'));
+  const { host, nativeTestCount } = await loadLockedHost(fixtureRoot);
+  const expectedTests = Number(option(args, '--expected-tests', nativeTestCount));
   if (!Number.isSafeInteger(expectedTests) || expectedTests < 1) throw new Error('--expected-tests must be a positive integer');
 
-  const host = await loadLockedHost(fixtureRoot);
   process.stdout.write(`[native-integration] os=${platform()} arch=${arch()} node=${process.version} host=${host.join(',')}\n`);
   const childEnvironment = {
     ...process.env,

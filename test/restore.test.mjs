@@ -727,13 +727,13 @@ test('modern handle writer rejects a non-seeded inherited cut instead of flatten
   assert.deepEqual(f.writes, []);
 });
 
-async function commitWithProjection(t, records, projectionCache, titlePublicationTimeoutMs = 40) {
+async function commitWithProjection(t, records, projectionCache, titlePublicationTimeoutMs = 40, services = {}) {
   const f = await fixture();
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const requestedServices = [];
   const adapter = createRestoreAdapter({
     ...f,
-    ctx: { get(key) { requestedServices.push(key); return key === 'sessionProjectionCache' ? projectionCache : undefined; } },
+    ctx: { get(key) { requestedServices.push(key); return key === 'sessionProjectionCache' ? projectionCache : services[key]; } },
     titlePublicationTimeoutMs,
     tempRoot: f.root,
   });
@@ -741,6 +741,135 @@ async function commitWithProjection(t, records, projectionCache, titlePublicatio
   for (const record of records) await tx.stage(record);
   return { result: await tx.commit(), requestedServices };
 }
+
+function sessionDataHost(record) {
+  const { meta, events } = record.record.source;
+  const view = {
+    header: { delegationDepth: 0, ...meta }, inheritedEventCount: 0,
+    persistedEventCount: events.length, seq: events.length, readEvents: async () => events,
+  };
+  const projection = { values: { title: record.title }, asOfSeq: events.length - 1 };
+  const calls = [];
+  let cached;
+  const services = {
+    sessions: { get: () => undefined },
+    sessionData: { async open(id, options) { calls.push(['open', id, options.mode]); return view; } },
+    sessionProjections: {
+      getProjections(data, keys) { calls.push(['fold', data, keys]); return projection; },
+      getProjectionsFromCache(header, keys) { calls.push(['read', header, keys]); return cached; },
+    },
+  };
+  const cache = {
+    async write(session) {
+      calls.push(['write', session.id, session.header, session.inheritedEventCount, session.readonlyView()]);
+      cached = projection;
+    },
+  };
+  return { services, cache, view, projection, calls };
+}
+
+test('SessionData restoration checks the public cache before and after checkpointing a read-only view', async t => {
+  const record = item('checkpoint');
+  const { services, cache, view, calls } = sessionDataHost(record);
+  const { result } = await commitWithProjection(t, [record], cache, 100, services);
+  assert.deepEqual(result.warnings, []);
+  const read = ['read', record.record.source.meta, ['title']];
+  assert.deepEqual(calls, [
+    read, ['open', record.id, 'read'], ['fold', view, ['title']],
+    ['write', record.id, view.header, 0, view], read,
+  ]);
+
+  calls.length = 0;
+  const repeat = await commitWithProjection(t, [record], cache, 100, services);
+  assert.deepEqual(repeat.result.warnings, []);
+  assert.deepEqual(calls, [read], 'a matching checkpoint requires no log read or rewrite');
+});
+
+test('restoring an untitled log checkpoints the last human prompt once without a title warning', async t => {
+  const record = item('untitled');
+  record.record.source.events = ['user', 'user', 'automation'].map((kind, seq) => ({
+    seq, time: 50 + seq, type: 'user/message', data: { source: { kind } },
+  }));
+  const { services, cache, projection, calls } = sessionDataHost(record);
+  projection.values = { sessionListMetadata: { lastPromptAt: 51 } };
+  const { result } = await commitWithProjection(t, [record], cache, 100, services);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(calls.map(([kind]) => kind), ['read', 'open', 'fold', 'write', 'read']);
+  assert.deepEqual(calls[2][2], ['sessionListMetadata']);
+
+  const offline = sessionDataHost(record);
+  offline.projection.values = projection.values;
+  let attempts = 0;
+  offline.cache.write = async () => { attempts += 1; throw new Error('offline'); };
+  const degraded = await commitWithProjection(t, [record], offline.cache, 100, offline.services);
+  assert.equal(attempts, 1);
+  assert.deepEqual(degraded.result, { restored: [record.id], warnings: [] });
+
+  const legacy = { coldSnapshot() { attempts += 1; }, cachedSnapshot() {} };
+  const previous = await commitWithProjection(t, [record], legacy);
+  assert.equal(attempts, 1, 'legacy publication still only folds logs with titles');
+  assert.deepEqual(previous.result.warnings, []);
+});
+
+test('SessionData publication never checkpoints an unrelated, synthetic or newly live log', async t => {
+  for (const [name, change] of [
+    ['synthetic closers', ({ view }) => { view.seq += 1; }],
+    ['different lifecycle', ({ view }) => { view.header.createdAt += 1; }],
+    ['different fork boundary', ({ view }) => { view.inheritedEventCount += 1; }],
+    ['changed events', ({ view }) => { view.readEvents = async () => [{ seq: 0 }]; }],
+    ['failed title transition', ({ projection }) => { projection.meta = { title: { error: true } }; }],
+    ['session activated during read', ({ services }) => {
+      const open = services.sessionData.open;
+      services.sessionData.open = (...args) => { services.sessions.get = () => ({}); return open(...args); };
+    }],
+  ]) {
+    await t.test(name, async t => {
+      const record = item('changed');
+      const host = sessionDataHost(record);
+      change(host);
+      const { result } = await commitWithProjection(t, [record], host.cache, 100, host.services);
+      assert.deepEqual(result.restored, [record.id]);
+      assert.deepEqual(result.warnings, [{ id: record.id, reason: 'title-publication-degraded', detail: 'fold-mismatch' }]);
+      assert.equal(host.calls.some(([kind]) => kind === 'write'), false);
+    });
+  }
+});
+
+test('SessionData cache failures and stale observations only degrade the title after a successful restore', async t => {
+  for (const [detail, change] of [
+    ['cold-fold-failed', ({ cache }) => { cache.write = async () => { throw new Error('offline'); }; }],
+    ['cache-read-failed', ({ services }) => { services.sessionProjections.getProjectionsFromCache = () => { throw new Error('offline'); }; }],
+    ['fold-mismatch', ({ services, projection }) => {
+      services.sessionProjections.getProjectionsFromCache = () => ({ ...projection, asOfSeq: -1 });
+    }],
+  ]) {
+    await t.test(detail, async t => {
+      const record = item('degraded');
+      const host = sessionDataHost(record);
+      change(host);
+      const { result } = await commitWithProjection(t, [record], host.cache, 100, host.services);
+      assert.deepEqual(result.restored, [record.id]);
+      assert.deepEqual(result.warnings, [{ id: record.id, reason: 'title-publication-degraded', detail }]);
+    });
+  }
+});
+
+test('one deadline aborts SessionData reads and prevents late cache writes', async t => {
+  const records = [item('slow-a'), item('slow-b')];
+  const { services, cache, calls, view } = sessionDataHost(records[0]);
+  const signals = [];
+  let finish;
+  const late = new Promise(resolve => { finish = resolve; });
+  services.sessionData.open = (id, { signal }) => { signals.push(signal); return late; };
+  const { result } = await commitWithProjection(t, records, cache, 15, services);
+  assert.deepEqual(result.restored, records.map(record => record.id));
+  assert.deepEqual(result.warnings, records.map(({ id }) => ({ id, reason: 'title-publication-degraded', detail: 'cache-timeout' })));
+  assert.equal(signals.length, 2);
+  assert.ok(signals.every(signal => signal.aborted));
+  finish(view);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.some(([kind]) => kind === 'fold' || kind === 'write'), false);
+});
 
 test('restore reports title publication only after the exact public cache observation', async t => {
   const record = item('published-title');

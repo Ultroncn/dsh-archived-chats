@@ -48,7 +48,9 @@ test('projection preserves official fields and rejects reused identities', () =>
   assert.equal(applyForkProvenance([parent, { ...child, createdAt: 99 }], [entry])[1].parentSession, undefined);
   assert.equal(applyForkProvenance([{ ...parent, createdAt: 99 }, child], [entry])[1].parentSession, undefined);
   assert.equal(applyForkProvenance([child], [entry])[0].parentSession, 'parent');
-  assert.equal(applyForkProvenance([parent, { ...child, origin: 'subagent' }], [entry])[1].parentSession, undefined);
+  for (const origin of ['subagent', 'side', 'rewind']) {
+    assert.equal(applyForkProvenance([parent, { ...child, origin }], [entry])[1].parentSession, undefined);
+  }
 });
 
 function observerFixture(store, fork) {
@@ -113,12 +115,16 @@ test('service replacement is observed once and unloading preserves a later wrapp
   assert.deepEqual((await store.load()).entries, []);
 });
 
-test('unseeded or already linked children do not acquire extra provenance', async t => {
+test('unseeded, already linked or Host-classified children do not acquire extra provenance', async t => {
   const { store } = await storeFixture(t);
-  for (const header of [{ ...child, isSeeded: false }, { ...child, parentSession: 'official' }]) {
+  for (const header of [
+    { ...child, isSeeded: false }, { ...child, parentSession: 'official' },
+    { ...child, origin: 'side' }, { ...child, origin: 'rewind' },
+  ]) {
     const f = observerFixture(store, async () => ({ sessionId: 'child' }));
-    f.services.sessions.get = () => ({ header });
+    f.services.sessions.get = id => ({ header: id === 'child' ? header : parent });
     await f.controller.fork({ sessionId: 'parent' });
+    assert.deepEqual(f.warnings, []);
     f.dispose();
   }
   assert.deepEqual((await store.load()).entries, []);

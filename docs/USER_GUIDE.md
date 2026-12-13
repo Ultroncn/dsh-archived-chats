@@ -4,7 +4,7 @@ Current source removes the previous recovery UI and keeps explicit permanent-del
 
 English · [简体中文](USER_GUIDE.zh-CN.md) · [Back to README](../README.en.md)
 
-Archive Management provides a place to browse and manage DSH's archived chats, plus workspace bulk archiving. This document describes version 2.0.12, with native integration coverage for DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2`. See the [changelog](../CHANGELOG.md) for release history. For interfaces and data formats, see the [architecture](ARCHITECTURE.en.md).
+Archive Management provides a place to browse and manage DSH's archived chats, plus workspace bulk archiving. This document describes version 2.0.12, with native integration coverage for DSH `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5`, `0.2.3-alpha.2` and `0.3.0-rc.1`. See the [changelog](../CHANGELOG.md) for release history. For interfaces and data formats, see the [architecture](ARCHITECTURE.en.md).
 
 The interface has four tabs, Archived, Unarchived, Origins & Branches, and About.
 
@@ -165,6 +165,8 @@ The Unarchived trash button starts permanent deletion. Confirmation names the ch
 
 ## Origins and Branches
 
+On DSH 0.3, side conversations and rewinds show their source. Archive Management lists side conversations with content even when the main sidebar hides them. Review the selection before a workspace-wide action. Deleting only the source chat leaves side conversations and rewinds intact.
+
 The scope explanation is behind the help icon beside the chat count. Hover, keyboard focus, or a touch tap reveals it.
 
 Chats appear in compact lists grouped by their actual workspace, with counts and browser-persisted workspace folding. Each row shows its title, archive state, direct source, branch count, creation time and compact session ID, with an action to copy the full ID. Ungrouped chats have their own group. Each regular chat is listed once. Subagent records and source references do not add to the list count. Open the parent chat’s **Session lineage** to see its subagents.
@@ -209,13 +211,13 @@ Upgrades preserve archives, tags, notes, and pending permanent-deletion tasks. P
 
 ## Compatibility and limits
 
-The default JSONL backend covers archive/unarchive, ZIP export/restore, permanent deletion and failure rollback. `0.2.3-alpha.2` requires Node.js `^24.22.3 || >=26.13.1`. The optional SQLite backend is tested for inventory, preview, archive/unarchive and ZIP export. The Host has no rollback-safe import or per-session deletion API for this shared store, so the plugin refuses ZIP restore and permanent deletion while preserving existing data and backups. Native tests use real persistence components with simulated workspace/routes; they are not a full Web UI acceptance test.
+The default JSONL backend covers archive/unarchive, ZIP export/restore, permanent deletion and failure rollback. `0.2.3-alpha.2` and `0.3.0-rc.1` require Node.js `^24.22.3 || >=26.13.1`. The optional SQLite backend is tested for inventory, preview, archive/unarchive and ZIP export. The Host has no rollback-safe import or per-session deletion API for this shared store, so the plugin refuses ZIP restore and permanent deletion while preserving existing data and backups. Native tests use real persistence components with simulated workspace/routes; they are not a full Web UI acceptance test.
 
 - **Settings closes unexpectedly (known Host issue):** On DSH `0.2.1-rc.2`, archiving the current chat while initial setup is incomplete can trigger onboarding and close Settings. Reported upstream in [#10596](https://github.com/deepseek-ai/deepseek-harness/discussions/10596). This does not by itself mean archiving failed; reopen Settings to check. The plugin does not include a Host fix.
 
 Features depend on public Host capabilities, not just a version number:
 
-The declared DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2` range remains capability-based. Release automation tests Node.js 18 on Ubuntu and Node.js 24.22.3 on Ubuntu, macOS, and Windows; the Node.js 24.22.3 matrix requires all eight pinned official Host backends, `@deepseek-ai/dsh-session@0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2` (nine integration cases each) and package checks, including the v4 session format.
+The declared DSH range is `>=0.1.0-rc.7 || 0.2.3-alpha.2 || 0.3.0-rc.1`. Features depend on the capabilities each Host provides. CI runs unit tests on Ubuntu with Node.js 18, and integration and package checks for nine Host versions on Ubuntu, macOS and Windows with Node.js 24.22.3.
 
 ## Local data and uninstall
 

@@ -4,19 +4,19 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
-## 2.0.12 — 2026-12-08
+## 2.0.12 — 2026-12-14
 
 ### 中文
 
-- 同步日语、德语、西班牙语、法语、俄语和巴西葡萄牙语说明，补齐 JSONL/SQLite 能力边界、宿主兼容范围、Node.js 要求与验证范围，并对齐实际界面操作名称。
-- 明确俄语备份指引中的子代理单独导出前提；修正中英文演示分镜和替代文本，区分只读预览内定位、备份导出与导入预览。未录制的演示图片继续保留为注释占位。
-- 增加八语文档的版本、兼容声明、后端说明和原生测试矩阵同步校验，以及演示文案一致性与未录制图片隐藏校验。本版本只更新文档和测试，运行时行为与依赖保持不变。
+- 适配 DeepSeek Harness `0.3.0-rc.1`。修复存在侧栏对话或回退会话时「未归档」和「来源与分支」无法加载的问题。列表和谱系图会标明这两种会话的来源。
+- 通过宿主的新接口读取归档标题和最近提问时间。修复 JSONL 备份恢复后标题缺失、排序回退到创建时间的问题。保留旧版宿主的读取方式和 SQLite 的恢复、永久删除限制。
+- 同步八种语言的文档，更新宿主兼容范围和演示说明。新增新版会话存储、客户端组件和 ZIP 恢复测试。
 
 ### English
 
-- Synchronize Japanese, German, Spanish, French, Russian and Brazilian Portuguese documentation with the JSONL/SQLite capability boundaries, Host compatibility, Node.js requirements and validation coverage, and align action names with the actual localized UI.
-- Clarify when Russian-language backup instructions allow individual subagent exports. Correct the Chinese/English demo storyboard and alt text to distinguish navigation within the read-only preview, backup export and import preview; keep the unrecorded demo image commented out.
-- Add eight-language documentation checks for release versions, compatibility declarations, backend requirements and the native test matrix, plus demo-caption and missing-image checks. This release changes documentation and tests only; runtime behavior and dependencies are unchanged.
+- Support DeepSeek Harness `0.3.0-rc.1`. Fix loading failures in Unarchived and the lineage view when side conversations or rewinds are present. Show their origins in lists and the graph.
+- Use the Host’s current APIs to read titles and last user prompt times. Fix missing titles and stale ordering after restoring ZIP backups on JSONL. Keep existing support for earlier Hosts and the SQLite restrictions on restore and permanent deletion.
+- Update documentation in eight languages, including compatibility and demo instructions. Add coverage for the new session store, client components and ZIP restore.
 
 ## 2.0.11 — 2026-12-03
 

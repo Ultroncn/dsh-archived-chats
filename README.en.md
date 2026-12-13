@@ -99,11 +99,13 @@ Installing an older release can restore its earlier cleanup rules. Before downgr
 
 ## Compatibility
 
-The default JSONL backend covers archive/unarchive, ZIP export/restore, permanent deletion and failure rollback. `0.2.3-alpha.2` requires Node.js `^24.22.3 || >=26.13.1`. The optional SQLite backend is tested for inventory, preview, archive/unarchive and ZIP export. The Host has no rollback-safe import or per-session deletion API for this shared store, so the plugin refuses ZIP restore and permanent deletion while preserving existing data and backups. Native tests use real persistence components with simulated workspace/routes; they are not a full Web UI acceptance test.
+On DSH `0.3.0-rc.1`, archive rows and the lineage graph identify side conversations and rewinds. After ZIP restore, the plugin can read titles from the Host cache and sort chats by their last user prompt.
+
+The default JSONL backend covers archive/unarchive, ZIP export/restore, permanent deletion and failure rollback. `0.2.3-alpha.2` and `0.3.0-rc.1` require Node.js `^24.22.3 || >=26.13.1`. The optional SQLite backend is tested for inventory, preview, archive/unarchive and ZIP export. The Host has no rollback-safe import or per-session deletion API for this shared store, so the plugin refuses ZIP restore and permanent deletion while preserving existing data and backups. Native tests use real persistence components with simulated workspace/routes; they are not a full Web UI acceptance test.
 
 For 2.0.8, isolated synthetic chats also passed manual Web acceptance on macOS with official DSH `0.2.2-rc.5` and `0.2.3-alpha.2`: search and previews, workspace bulk archive, tags and notes across refresh, ZIP downloads, deletion followed by ZIP restore, unarchive and lineage graphs. The alpha.2 check also covered narrow-screen previews and export controls. This does not cover full Windows/Linux desktop interactions.
 
-The declared range is DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2`; features still depend on Host capabilities. Native integration tests cover official `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5` and `0.2.3-alpha.2` backends; CI runs the Host matrix on macOS, Windows and Linux.
+The declared range is DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2 || 0.3.0-rc.1`; features still depend on Host capabilities. Native integration tests cover official `0.1.7-rc.2`, `0.2.1-rc.2`, `0.2.1-rc.5`, `0.2.2-rc.1`, `0.2.2-rc.2`, `0.2.2-rc.3`, `0.2.2-rc.5`, `0.2.3-alpha.2` and `0.3.0-rc.1` backends; CI runs the Host matrix on macOS, Windows and Linux.
 
 Archive, unarchive and inventory use official capabilities. Permanent deletion coordinates Host session lifecycle and storage locations rather than calling one unified public deletion API. See [compatibility and limits](docs/USER_GUIDE.md#compatibility-and-limits).
 
@@ -180,14 +182,19 @@ node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host
 npm ci --prefix test/fixtures/native-host-0.2.3-alpha.2 --ignore-scripts --include=optional
 node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.2.3-alpha.2
 node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.2.3-alpha.2 --test-file test/sqlite-host.test.mjs --expected-tests 4
+npm ci --prefix test/fixtures/native-host-0.3.0-rc.1 --ignore-scripts --include=optional
+node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.3.0-rc.1
+node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.3.0-rc.1 --test-file test/sqlite-host.test.mjs --expected-tests 4
 npm ci --prefix test/fixtures/client-host-0.2.2-rc.5 --ignore-scripts --include=optional
 node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.2.2-rc.5
 npm ci --prefix test/fixtures/client-host-0.2.3-alpha.2 --ignore-scripts --include=optional
 node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.2.3-alpha.2
+npm ci --prefix test/fixtures/client-host-0.3.0-rc.1 --ignore-scripts --include=optional
+node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.3.0-rc.1
 npm pack --dry-run --json
 ```
 
-Native checks use isolated temporary data; all nine tests in each fixture must run without skips. Read the [contribution guide](CONTRIBUTING.md) in full before contributing.
+Native checks use isolated temporary data. All cases must run without skips, including eleven JSONL cases on `0.3.0-rc.1` and nine on each earlier Host. Read the [contribution guide](CONTRIBUTING.md) in full before contributing.
 
 ## Uninstall
 

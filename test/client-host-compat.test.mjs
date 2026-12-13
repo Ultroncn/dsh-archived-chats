@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -9,10 +9,74 @@ import vm from 'node:vm';
 
 const moduleRoot = process.env.DSH_CLIENT_MODULE_ROOT;
 const skip = !moduleRoot && 'Run scripts/check-client-host.mjs with a pinned client fixture';
+const pluginPath = fileURLToPath(new URL('../lib/client.js', import.meta.url));
 let host;
 
 if (moduleRoot) {
   const root = resolve(moduleRoot);
+  const fixture = JSON.parse(await readFile(join(root, '..', 'package.json'), 'utf8'));
+  host = fixture.dependencies['@deepseek-ai/dsh-client-ui-react']
+    ? await loadBrowserHost(root) : await loadLegacyHost(root);
+}
+
+// In 0.3 the React provider and primitives are browser rows. Run their
+// published bundles in one realm, with the same three shell seeds as Web.
+async function loadBrowserHost(root) {
+  const require = createRequire(join(root, '__client-contract.cjs'));
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+    url: 'https://test.invalid/', runScripts: 'outside-only', pretendToBeVisual: true,
+  });
+  test.after(() => dom.window.close());
+  Object.assign(dom.window, { TextEncoder, TextDecoder, structuredClone });
+  const evaluate = async path => vm.runInContext(await readFile(path, 'utf8'), dom.getInternalVMContext(), { filename: path });
+  const pkgRoot = name => join(root, '@deepseek-ai', 'dsh-client-' + name);
+  const cordis = await import(pathToFileURL(join(root, '@deepseek-ai/cordis/lib/index.js')));
+  const store = await import(pathToFileURL(join(pkgRoot('store'), 'lib/index.js')));
+  let bootstrap;
+  dom.window.__ModuleLoader__ = { load(row) { bootstrap = row; } };
+  await evaluate(join(pkgRoot('modules'), 'lib/client.js'));
+  const loader = bootstrap.factory(() => assert.fail('Unexpected bootstrap dependency'));
+  const target = { mode: 'queue', pendingQueue: [], load(row) { this.pendingQueue.push(row); } };
+  dom.window.__ModuleLoader__ = target;
+  const packages = ['ui-react', 'ui-slots', 'ui-primitives', 'ui-renderer', 'locale', 'ui-settings-general'];
+  const rows = [];
+  for (const dir of [...packages.map(pkgRoot), fileURLToPath(new URL('..', import.meta.url))]) {
+    const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+    rows.push({ id: pkg.name, rev: pkg.version, url: pkg.name + '/lib/client.js', ...pkg.dsh.client });
+    const lib = join(dir, 'lib');
+    if (dir === pkgRoot('ui-react')) {
+      for (const file of await readdir(lib)) if (/^client\..+\.js$/.test(file)) await evaluate(join(lib, file));
+    }
+    await evaluate(join(lib, 'client.js'));
+  }
+  const system = loader.createClientModuleSystem(target, { id: bootstrap.id, exports: loader }, {
+    boot: { rev: 'test', entries: rows, batches: [{ phase: 'bootstrap', url: 'boot.js', rev: '1', entries: rows.map(row => row.id) }] },
+    staticModules: [{ id: '@deepseek-ai/cordis', factory: () => cordis }, { id: 'zod', factory: () => require('zod') },
+      store.__$dsh_client_module_manifest],
+    loadBundle: () => assert.fail('The isolated contract must not fetch a browser bundle'),
+  });
+  test.after(() => system.dispose?.());
+  const client = name => system.import('@deepseek-ai/dsh-client-' + name + '/client');
+  const React = await system.import('react');
+  const { flushSync, version } = await system.import('react-dom');
+  const { createRoot } = await system.import('react-dom/client');
+  assert.equal(React.version, '19.3.1');
+  assert.equal(version, React.version);
+  const render = element => {
+    const container = dom.window.document.createElement('div');
+    const mounted = createRoot(container);
+    try {
+      flushSync(() => mounted.render(element));
+      return container.innerHTML;
+    } finally { mounted.unmount(); }
+  };
+  return { ...cordis, ...await client('ui-renderer'), ...await client('locale'), React, render, system,
+    primitives: await client('ui-primitives'), settings: await client('ui-settings-general'),
+    plugin: await system.import('dsh-archived-chats/client') };
+}
+
+async function loadLegacyHost(root) {
   const { registerHooks } = await import('node:module');
   // rc.5 publishes CSS module imports. Node supplies class names for semantic
   // rendering only; this test deliberately makes no layout or browser claim.
@@ -61,13 +125,12 @@ if (moduleRoot) {
   const locale = await load(join(root, '@deepseek-ai/dsh-client-locale/lib/client.js'));
   const renderer = await load(join(root, '@deepseek-ai/dsh-client-ui-renderer/lib/client.js'));
   const moduleSystem = await load(join(root, '@deepseek-ai/dsh-client-modules/lib/client.js'));
-  const pluginPath = fileURLToPath(new URL('../lib/client.js', import.meta.url));
   const plugin = await load(pluginPath);
-  host = { ...cordis, ...renderer, ...locale, primitives, plugin, React: require('react'),
-    render: require('react-dom/server').renderToStaticMarkup, moduleSystem, modules, evaluate, pluginPath };
+  return { ...cordis, ...renderer, ...locale, primitives, plugin, React: require('react'),
+    render: require('react-dom/server').renderToStaticMarkup, moduleSystem, modules, evaluate };
 }
 
-test('published Host module loader accepts and materializes the plugin lazy-CJS entry', { skip }, async t => {
+async function legacySystem(t) {
   const target = { mode: 'queue', pendingQueue: [], load(value) { this.pendingQueue.push(value); } };
   const system = new host.moduleSystem.ClientModuleSystem({
     manifest: { rev: 'isolated-client-contract', modules: [], plugins: [] },
@@ -79,7 +142,12 @@ test('published Host module loader accepts and materializes the plugin lazy-CJS 
   for (const id of ['react', 'react/jsx-runtime', '@deepseek-ai/dsh-client-ui-primitives']) {
     target.load({ id, factory: () => host.modules.get(id) });
   }
-  await host.evaluate(host.pluginPath, target);
+  await host.evaluate(pluginPath, target);
+  return system;
+}
+
+test('published Host module loader accepts and materializes the plugin lazy-CJS entry', { skip }, async t => {
+  const system = host.system ?? await legacySystem(t);
   const entry = await system.import('dsh-archived-chats/client');
   assert.equal(typeof entry.apply, 'function');
   assert.deepEqual(Array.from(entry.inject), ['slots', 'locale']);
@@ -119,52 +187,75 @@ async function runtime(t) {
   ctx.provide('locale', locale);
   const slots = ctx.get('slots');
   slots.register({ name: 'root', children: {
-    'settings.section': { kind: 'list', scope: 'root' },
+    ...(host.settings ? {} : { 'settings.section': { kind: 'list', scope: 'root' } }),
     'workspace.toast': { kind: 'keyed', scope: 'root' },
     'sidebar.settings': { kind: 'single', scope: 'root' },
   } }, () => null);
+  if (host.settings) {
+    // Let the published settings plugin own the section and navigation store.
+    // Supply only the surrounding shell services, without a remote connection.
+    const services = {
+      connection: {}, remote: { $host: { isLoopback: false }, settings: {} }, 'remote.settings': {}, configForms: {},
+      shortcuts: { register: () => () => {}, catalog: {} }, modules: host.system,
+      remoteAccess: { whenAccess: (id, callback) => callback() },
+    };
+    for (const [key, service] of Object.entries(services)) ctx.provide(key, service);
+    await ctx.plugin(host.settings).await();
+    assert.equal(slots.entriesOfSlot('settings.section')[0].options.id, 'general');
+    const shell = slots.entriesOfSlot('sidebar.settings')[0].store.create();
+    return { ctx, slots, locale, shell };
+  }
   return { ctx, slots, locale };
 }
 
 test('published Cordis, slot registry and locale activate and unload the archive settings contribution', { skip }, async t => {
   const { ctx, slots, locale } = await runtime(t);
+  const before = slots.entriesOfSlot('settings.section').map(row => row.options.id);
   const fiber = ctx.plugin(host.plugin);
   await fiber.await();
   const sections = slots.entriesOfSlot('settings.section');
-  assert.equal(sections.length, 1);
-  assert.equal(sections[0].options.id, 'archived-chats');
-  assert.equal(sections[0].options.label(), 'Archive Management');
+  assert.equal(sections.length, before.length + 1);
+  const archive = sections.find(row => row.options.id === 'archived-chats');
+  assert.equal(archive.options.label(), 'Archive Management');
   locale.setLocale('zh');
-  assert.equal(sections[0].options.label(), '归档管理');
-  const injected = sections[0].inject();
+  assert.equal(archive.options.label(), '归档管理');
+  const injected = archive.inject();
   assert.equal(typeof injected.subscribeArchiveChanges(() => {}), 'function');
   await injected.refreshWorkspaceArchiveConsumers();
   await fiber.dispose();
-  assert.equal(slots.entriesOfSlot('settings.section').length, 0);
+  assert.deepEqual(slots.entriesOfSlot('settings.section').map(row => row.options.id), before);
   assert.equal(locale.bind(host.plugin.SETTINGS_NS)('nav'), 'nav');
 });
 
 test('published slot registry accepts the archive toast shadow and releases it on plugin unload', { skip }, async t => {
-  const { ctx, slots } = await runtime(t);
+  const { ctx, slots, shell } = await runtime(t);
   let opened;
-  let dismissed = 0;
-  slots.register({ name: 'sidebar.settings', store: {
+  if (!shell) slots.register({ name: 'sidebar.settings', store: {
     create: () => ({ actions: { openSection(id) { opened = id; } } }),
   } }, () => null);
   const original = props => host.React.createElement('span', null, props.display().text);
-  slots.register({ name: 'workspace.toast', key: 'archived', inject: () => ({}) }, original);
+  const keys = ['archived', 'stoppedAndArchived'];
+  for (const key of keys) slots.register({ name: 'workspace.toast', key, inject: () => ({}) }, original);
   const fiber = ctx.plugin(host.plugin);
   await fiber.await();
-  const winner = slots.entriesOfSlot('workspace.toast')[0];
-  assert.notEqual(winner.component, original);
-  const wrapped = winner.component({ display: () => ({ text: 'Archived', actions: [] }),
-    dismissToast() { dismissed++; } });
-  assert.equal(wrapped.type, original);
-  const view = wrapped.props.display().actions.at(-1);
-  assert.equal(view.label, 'View');
-  view.onClick();
-  assert.equal(opened, 'archived-chats');
-  assert.equal(dismissed, 1);
+  for (const key of keys) {
+    const winner = slots.entriesOfSlot('workspace.toast').find(row => row.options.key === key);
+    assert.notEqual(winner.component, original);
+    let dismissed = 0;
+    const wrapped = winner.component({ display: () => ({ text: 'Archived', actions: [{ label: 'Undo' }] }),
+      dismissToast() { dismissed++; } });
+    assert.equal(wrapped.type, original);
+    const actions = wrapped.props.display().actions;
+    assert.deepEqual(Array.from(actions, action => action.label), ['Undo', 'View']);
+    actions[1].onClick();
+    if (shell) assert.equal(shell.getSnapshot().open, true);
+    assert.equal(shell ? shell.getSnapshot().activeId : opened, 'archived-chats');
+    assert.equal(dismissed, 1);
+    shell?.actions.close();
+    opened = undefined;
+  }
   await fiber.dispose();
-  assert.equal(slots.entriesOfSlot('workspace.toast')[0].component, original);
+  for (const key of keys) {
+    assert.equal(slots.entriesOfSlot('workspace.toast').find(row => row.options.key === key).component, original);
+  }
 });

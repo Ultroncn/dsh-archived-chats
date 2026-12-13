@@ -1128,6 +1128,37 @@ test('archive refresh uses Host title hints, keeps misses visible and never open
   assert.ok((await f.call('/state')).body.sessions.every(row => !row.canForget));
 });
 
+test('RC list prefers a single Host summary, including a seeded cold row, without opening logs', async t => {
+  const f = await fixture(t, { modern: true });
+  const { header } = (await f.persistence.list())[0];
+  const live = { header: { ...header, id: 'live' } };
+  f.registry.state.archivedSessionIds = ['chat-a', 'live'];
+  f.services.sessions.get = id => id === 'live' ? live : undefined;
+  const calls = [];
+  f.services.sessionProjections = {
+    getProjections(session, keys) {
+      calls.push([session === live, keys]);
+      return { values: { title: 'Live title', sessionListMetadata: { lastPromptAt: 52 } } };
+    },
+    getProjectionsFromCache(meta, keys, options) {
+      calls.push([meta.id, keys, options]);
+      return { values: { title: 'Cold title', sessionListMetadata: { lastPromptAt: 35 } } };
+    },
+  };
+  const summaries = async () => (await f.call('/state')).body.sessions.map(row => [row.title, row.updatedAt]);
+  assert.deepEqual(await summaries(), [['Cold title', 35], ['Live title', 52]]);
+  assert.deepEqual(calls, [['chat-a', ['title', 'sessionListMetadata'], undefined], [true, ['title', 'sessionListMetadata']]]);
+  f.services.sessionProjections.getProjectionsFromCache = (meta, keys, options) => {
+    if (!options?.acceptLowerFormatVersion || keys.join() !== 'title') return undefined;
+    return { values: { title: 'Earlier title', sessionListMetadata: { lastPromptAt: 333 } } };
+  };
+  f.services.sessionProjections.getProjections = () => ({ error: new Error('bad projection'), values: { title: 'Stale' } });
+  assert.deepEqual(await summaries(), [['Earlier title', 10], [null, 10]]);
+  f.services.sessionProjections.getProjectionsFromCache = () => { throw new Error('cache unavailable'); };
+  assert.deepEqual(await summaries(), [[null, 10], [null, 10]]);
+  assert.equal(f.reads.opened, 0);
+});
+
 test('forget-missing releases only confirmed absent archive markers and supports retry', async t => {
   const f = await fixture(t, { modern: true });
   const keep = ['chat-a', 'live', 'denied', 'corrupt', 'wrong-id', 'reappeared'];

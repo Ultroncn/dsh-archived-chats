@@ -6,7 +6,7 @@ let definition;
 vm.runInNewContext(await readFile(new URL('../lib/client.js', import.meta.url), 'utf8'), {
   Symbol, window: { __ModuleLoader__: { load(value) { definition = value; } } },
 });
-const { orderLineageListGroups, readLineageListOrder } = definition.factory(() => ({})).__test;
+const { orderLineageListGroups, readLineageListOrder, lineageKind, lineageRelationText } = definition.factory(() => ({})).__test;
 const node = (id, createdAt, children = []) => ({ id, createdAt, children, status: 'archived' });
 const group = (key, roots) => ({ key, roots });
 
@@ -44,4 +44,20 @@ test('lineage reads the same official workspace, summary and viewing stores as t
   assert.equal(order.workspaces, workspaces.items);
   assert.equal(order.summaries, summaries);
   assert.equal(order.view, view);
+});
+
+test('Host side and rewind labels stay distinct from ordinary forks and subagents', () => {
+  const parent = { title: 'Original' };
+  const t = (key, { title }) => [key, title];
+  for (const [origin, kind, key] of [
+    ['side', 'side', 'lineage.sideFrom'],
+    ['rewind', 'rewind', 'lineage.rewindFrom'],
+    ['subagent', 'subagent', 'lineage.delegatedBy'],
+    [null, 'fork', 'ui.lineageFrom'],
+  ]) {
+    assert.equal(lineageKind({ origin, isSeeded: true }, parent), kind);
+    assert.deepEqual(lineageRelationText(t, parent, origin), [key, parent.title]);
+  }
+  assert.equal(lineageKind({ origin: 'rewind' }, null), 'rewind');
+  assert.equal(lineageKind({ isSeeded: false }, null), 'root');
 });
