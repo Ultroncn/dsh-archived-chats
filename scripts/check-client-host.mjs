@@ -10,9 +10,7 @@ if (args.length !== 2 || args[0] !== '--fixture-root') {
 }
 const fixtureRoot = resolve(root, args[1]);
 const fixture = JSON.parse(await readFile(join(fixtureRoot, 'package.json'), 'utf8'));
-for (const name of ['@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives',
-  '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-renderer', '@deepseek-ai/dsh-client-locale',
-  '@deepseek-ai/dsh-client-modules']) {
+for (const name of Object.keys(fixture.dependencies).filter(name => name.startsWith('@deepseek-ai/'))) {
   const actual = JSON.parse(await readFile(join(fixtureRoot, 'node_modules', name, 'package.json'), 'utf8'));
   if (actual.version !== fixture.dependencies[name]) throw new Error(`${name}: expected ${fixture.dependencies[name]}, found ${actual.version}`);
 }

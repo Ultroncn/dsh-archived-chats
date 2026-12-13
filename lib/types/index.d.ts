@@ -99,7 +99,7 @@ export interface LineageNode {
   isSeeded: boolean | null;
   /** Legacy pre-v4 header value only; v4 inherited counts are not list metadata. */
   seedLength: number | null;
-  origin: 'subagent' | null;
+  origin: 'subagent' | 'side' | 'rewind' | null;
   delegationDepth: number;
   title: string | null;
   createdAt: number | null;

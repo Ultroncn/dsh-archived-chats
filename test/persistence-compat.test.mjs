@@ -351,6 +351,10 @@ test('refuses incomplete or invalid current Host headers from both list and insp
     { ...HEADER, cwd: 'relative/path' },
     { ...HEADER, parentSession: 42 },
     { ...HEADER, origin: 'chat' },
+    { ...HEADER, origin: 'side' },
+    { ...HEADER_V3, origin: 'rewind' },
+    { ...HEADER_V4, origin: 'unknown' },
+    { ...HEADER_V4, origin: null },
     { ...HEADER, delegationDepth: -1 },
     { ...HEADER, delegationDepth: 1.5 },
     { ...HEADER, agentPreset: 42 },
@@ -399,6 +403,30 @@ test('accepts valid current Host optional fields and preserves unknown header ex
 
   assert.equal((await view.list())[0], header);
   assert.equal((await view.listSnapshots())[0], snapshot);
+});
+
+test('v4 side and rewind children preserve a mixed inventory and their exact read and write headers', async () => {
+  const children = ['side', 'rewind'].map(origin => Object.freeze({
+    ...HEADER_V4, id: `session-${origin}`, parentSession: HEADER_V4.id, isSeeded: true, origin,
+  }));
+  const headers = [HEADER_V4, ...children];
+  const events = [{ seq: 0, time: 42, type: 'session/title', data: { title: 'Source' } }];
+  const view = resolvePersistenceCompat({
+    async list() { return headers.map(header => ({ header, revision: 'rev' })); },
+    async open(id) {
+      return { header: headers.find(header => header.id === id), inheritedEventCount: 1,
+        async read() { return { events }; }, async close() {} };
+    },
+    async locate() { throw new Error('not used'); },
+    async create(header, options) { return { header, options }; },
+  });
+  assert.deepEqual(await view.list(), headers);
+  for (const header of children) {
+    const source = await view.readSession(header.id);
+    assert.deepEqual(source, { meta: header, events, inheritedEventCount: 1 });
+    const options = { inheritedEventCount: source.inheritedEventCount };
+    assert.deepEqual(await view.createWriteHandle(source.meta, options), { header, options });
+  }
 });
 
 test('refuses inherited sessions before reading away lineage evidence and closes the handle', async () => {

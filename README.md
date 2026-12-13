@@ -36,11 +36,11 @@
 
 <!-- 场景演示位 · 待录制：assets/demo/quick-recall.gif（规格与分镜见 assets/demo/README.md）
 <p align="center">
-  <img src="assets/demo/quick-recall.gif" alt="30 秒内搜索归档、预览命中轮次并跳回原对话" width="100%">
+  <img src="assets/demo/quick-recall.gif" alt="搜索归档会话，定位命中消息并在只读预览中查看上下文。" width="100%">
 </p>
 -->
 
-> 本文描述 2.0.11，旧恢复功能已移除，永久删除支持任务重试。
+> 本文描述 2.0.12。旧恢复功能已移除，永久删除支持任务重试。
 
 <a name="install-and-open"></a>
 
@@ -113,11 +113,13 @@ dsh plugin --profile web update dsh-archived-chats
 
 ## 兼容性
 
-默认 JSONL 后端覆盖归档、取消归档、ZIP 导出与恢复，以及永久删除和失败回滚。`0.2.3-alpha.2` 需要 Node.js `^24.22.3 || >=26.13.1`。可选 SQLite 后端已验证列表、预览、归档/取消归档和 ZIP 导出；宿主尚未提供可安全回滚的导入或单会话删除接口，插件会拒绝 ZIP 恢复和永久删除，保留现有数据与备份。原生测试使用真实持久化组件和模拟的工作区/路由，不等同于完整 Web 界面验收。
+DSH `0.3.0-rc.1` 上，归档列表和会话谱系能识别侧栏对话与回退会话。恢复 ZIP 后，插件可从宿主缓存读取标题，并按最后一次提问时间排序。
+
+默认 JSONL 后端覆盖归档、取消归档、ZIP 导出与恢复，以及永久删除和失败回滚。`0.2.3-alpha.2` 和 `0.3.0-rc.1` 需要 Node.js `^24.22.3 || >=26.13.1`。可选 SQLite 后端已验证列表、预览、归档/取消归档和 ZIP 导出；宿主尚未提供可安全回滚的导入或单会话删除接口，插件会拒绝 ZIP 恢复和永久删除，保留现有数据与备份。原生测试使用真实持久化组件和模拟的工作区/路由，不等同于完整 Web 界面验收。
 
 2.0.8 另在 macOS 的官方 DSH `0.2.2-rc.5` 与 `0.2.3-alpha.2` Web 界面中，用隔离的虚构会话完成了检索与预览、工作区批量归档、标签备注刷新保留、ZIP 下载、删除后导入恢复、取消归档和谱系图验收。alpha.2 还检查了窄屏预览与导出入口。这些结果不涵盖 Windows/Linux 桌面端的完整交互。
 
-声明范围为 DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2`，具体能力仍取决于 Host。原生集成测试覆盖官方 `0.1.7-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.5` 与 `0.2.3-alpha.2` 后端；CI 在 macOS、Windows 和 Linux 上运行 Host 测试矩阵。
+声明范围为 DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2 || 0.3.0-rc.1`，具体能力仍取决于 Host。原生集成测试覆盖官方 `0.1.7-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.5`、`0.2.3-alpha.2` 和 `0.3.0-rc.1` 后端；CI 在 macOS、Windows 和 Linux 上运行 Host 测试矩阵。
 
 归档、取消归档、列表读取以官方能力为基础。永久删除由插件协调会话生命周期和存储位置完成，并非调用一个官方统一删除接口。详见[兼容性与限制](docs/USER_GUIDE.zh-CN.md#兼容性与限制)。
 
@@ -200,14 +202,19 @@ node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host
 npm ci --prefix test/fixtures/native-host-0.2.3-alpha.2 --ignore-scripts --include=optional
 node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.2.3-alpha.2
 node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.2.3-alpha.2 --test-file test/sqlite-host.test.mjs --expected-tests 4
+npm ci --prefix test/fixtures/native-host-0.3.0-rc.1 --ignore-scripts --include=optional
+node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.3.0-rc.1
+node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.3.0-rc.1 --test-file test/sqlite-host.test.mjs --expected-tests 4
 npm ci --prefix test/fixtures/client-host-0.2.2-rc.5 --ignore-scripts --include=optional
 node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.2.2-rc.5
 npm ci --prefix test/fixtures/client-host-0.2.3-alpha.2 --ignore-scripts --include=optional
 node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.2.3-alpha.2
+npm ci --prefix test/fixtures/client-host-0.3.0-rc.1 --ignore-scripts --include=optional
+node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.3.0-rc.1
 npm pack --dry-run --json
 ```
 
-原生测试使用隔离临时数据，每套 9 项均要求执行且不能跳过。提交贡献前请完整阅读[贡献指南](CONTRIBUTING.md)。
+原生测试使用隔离临时数据，所有用例均须执行。`0.3.0-rc.1` 运行 11 项 JSONL 测试，旧版各运行 9 项。提交贡献前请完整阅读[贡献指南](CONTRIBUTING.md)。
 
 <a name="uninstall"></a>
 

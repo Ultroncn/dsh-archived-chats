@@ -109,6 +109,15 @@ jobs:
           - os: windows-latest
             label: windows / DSH 0.2.3-alpha.2
             fixture: native-host-0.2.3-alpha.2
+          - os: ubuntu-latest
+            label: ubuntu / DSH 0.3.0-rc.1
+            fixture: native-host-0.3.0-rc.1
+          - os: macos-latest
+            label: macos / DSH 0.3.0-rc.1
+            fixture: native-host-0.3.0-rc.1
+          - os: windows-latest
+            label: windows / DSH 0.3.0-rc.1
+            fixture: native-host-0.3.0-rc.1
 
     steps:
       - uses: actions/checkout@v6
@@ -132,7 +141,7 @@ jobs:
       - name: Run mandatory native Host integration
         run: node scripts/run-native-integration.mjs --fixture-root test/fixtures/${{ matrix.fixture }}
       - name: Run mandatory SQLite compatibility and safety checks
-        if: matrix.fixture == 'native-host-0.2.3-alpha.2'
+        if: matrix.fixture == 'native-host-0.2.3-alpha.2' || matrix.fixture == 'native-host-0.3.0-rc.1'
         run: node scripts/run-native-integration.mjs --fixture-root test/fixtures/${{ matrix.fixture }} --test-file test/sqlite-host.test.mjs --expected-tests 4
       - run: npm pack --dry-run --json
 
@@ -142,7 +151,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        host: [0.2.2-rc.5, 0.2.3-alpha.2]
+        host: [0.2.2-rc.5, 0.2.3-alpha.2, 0.3.0-rc.1]
     steps:
       - uses: actions/checkout@v6
         with:

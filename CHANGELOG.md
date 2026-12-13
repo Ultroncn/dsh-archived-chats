@@ -4,6 +4,20 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
+## 2.0.12 — 2026-12-14
+
+### 中文
+
+- 适配 DeepSeek Harness `0.3.0-rc.1`。修复存在侧栏对话或回退会话时「未归档」和「来源与分支」无法加载的问题。列表和谱系图会标明这两种会话的来源。
+- 通过宿主的新接口读取归档标题和最近提问时间。修复 JSONL 备份恢复后标题缺失、排序回退到创建时间的问题。保留旧版宿主的读取方式和 SQLite 的恢复、永久删除限制。
+- 同步八种语言的文档，更新宿主兼容范围和演示说明。新增新版会话存储、客户端组件和 ZIP 恢复测试。
+
+### English
+
+- Support DeepSeek Harness `0.3.0-rc.1`. Fix loading failures in Unarchived and the lineage view when side conversations or rewinds are present. Show their origins in lists and the graph.
+- Use the Host’s current APIs to read titles and last user prompt times. Fix missing titles and stale ordering after restoring ZIP backups on JSONL. Keep existing support for earlier Hosts and the SQLite restrictions on restore and permanent deletion.
+- Update documentation in eight languages, including compatibility and demo instructions. Add coverage for the new session store, client components and ZIP restore.
+
 ## 2.0.11 — 2026-12-03
 
 ### 中文

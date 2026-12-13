@@ -104,6 +104,15 @@ test('a fork is neither a target nor a bridge to its own subagents', () => {
   assert.deepEqual([...resolveSubagentDescendants(headers, ['root'])], ['direct-agent']);
 });
 
+test('deleting a source preserves side and rewind children and their own subagents', () => {
+  const headers = [root('source'), subagent('direct-agent', 'source')];
+  for (const origin of ['side', 'rewind']) {
+    headers.push({ ...fork(origin, 'source'), origin }, subagent(`${origin}-agent`, origin));
+  }
+  assert.deepEqual([...resolveSubagentDescendants(headers, ['source'])], ['direct-agent']);
+  assert.deepEqual([...resolveSubagentDescendants(headers, ['rewind'])], ['rewind-agent']);
+});
+
 test('a dangling parent yields no descendants instead of throwing', () => {
   const headers = [subagent('child', 'session-already-deleted')];
   assert.deepEqual([...resolveSubagentDescendants(headers, ['session-already-deleted'])], []);

@@ -1536,7 +1536,7 @@ console.log('\n[11a] locale dictionaries — all eight host languages share one 
   const expectedIntl = { zh: 'zh-CN', en: 'en-US', de: 'de-DE', es: 'es-ES', fr: 'fr-FR', ja: 'ja-JP', pt: 'pt-BR', ru: 'ru-RU' };
   assert(JSON.stringify(Object.keys(dicts).sort()) === JSON.stringify(Object.keys(expectedIntl).sort()),
     `all eight host languages are registered (got ${Object.keys(dicts).sort().join(',')})`);
-  assert(Object.keys(dicts.en).length === 431, `en dictionary has 431 keys (got ${Object.keys(dicts.en).length})`);
+  assert(Object.keys(dicts.en).length === 435, `en dictionary has 435 keys (got ${Object.keys(dicts.en).length})`);
   const baseKeys = JSON.stringify(Object.keys(dicts.en).sort());
   const placeholders = (text) => (text.match(/\{\w+\}/g) ?? []).sort().join(',');
   for (const lang of Object.keys(expectedIntl)) {
@@ -2194,7 +2194,7 @@ console.log('\n[11c] client half — archive insights UI');
   const savedHooks = { ...moduleTable.react };
   const archivedRows = [
     {
-      id: 'session-a', title: 'Alpha', createdAt: 10, updatedAt: 40, origin: null,
+      id: 'session-a', title: 'Alpha', createdAt: 10, updatedAt: 40, origin: 'side',
       workspaceId: 'ws-1', workspaceTitle: '项目一',
       tags: ['important'], note: 'keep this', metadataUpdatedAt: '2026-08-18T12:00:00.000Z',
     },
@@ -2204,7 +2204,7 @@ console.log('\n[11c] client half — archive insights UI');
       tags: ['research,2026', 'all', 'Important'], note: '', metadataUpdatedAt: '2026-08-18T12:00:00.000Z',
     },
     {
-      id: 'session-c', title: 'Gamma', createdAt: 30, origin: null,
+      id: 'session-c', title: 'Gamma', createdAt: 30, origin: 'rewind',
       workspaceId: 'ws-2', workspaceTitle: '项目二',
       tags: ['a', 'b', 'c', 'd'], note: '', metadataUpdatedAt: null,
     },
@@ -2262,6 +2262,9 @@ console.log('\n[11c] client half — archive insights UI');
   assert(archiveGroups.map(group => group.key).join(',') === 'ws-1,ws-2'
     && archiveGroups[0]?.items.map(row => row.id).join(',') === 'session-a,session-b',
     'archive orders both workspaces and their chats by recent activity rather than creation');
+  assert(elements.some(el => el.props?.className === 'dac-row-date' && elementText(el) === '侧栏对话')
+    && elements.some(el => el.props?.className === 'dac-row-date' && elementText(el) === '回退会话'),
+    'archive rows identify side conversations and rewinds before a bulk action');
   const importTrigger = elements.find((el) => el.type === 'button' && elementText(el) === '导入备份');
   const exportTrigger = elements.find((el) => el.type === 'button' && elementText(el) === '全部导出');
   const moreTrigger = elements.find((el) => el.type === 'summary' && el.props?.['aria-label'] === '更多归档操作');
@@ -6575,6 +6578,8 @@ console.log('\n[lineage] readable relationships and preview actions');
   const forest = [{ id: 'source', title: 'Planning', status: 'archived', isSeeded: false, children: [
     { id: 'match', title: 'Needle solution', status: 'active', isSeeded: true, parentSession: 'source', children: [
       { id: 'child', title: 'Follow-up', status: 'active', origin: 'subagent', parentSession: 'match', children: [] },
+      { id: 'side', title: 'Sidebar', status: 'active', origin: 'side', parentSession: 'match', children: [] },
+      { id: 'rewind', title: 'Earlier', status: 'archived', origin: 'rewind', parentSession: 'match', children: [] },
     ] },
   ] }];
   const filtered = filterLineageForest(forest, 'needle');
@@ -6591,6 +6596,8 @@ console.log('\n[lineage] readable relationships and preview actions');
     && filtered[0].children[0].children[0].searchMatch === 'related', 'search distinguishes retained source, direct hit and related descendant');
   assert(elementText(tree).includes('来源参考') && elementText(tree).includes('相关分支'), 'nonmatching context is explained separately from a direct hit');
   assert(elementText(tree).includes('分支自：Planning') && elementText(tree).includes('子智能体来源：Needle solution'), 'fork and subagent parent relationships are explicit');
+  assert(elementText(tree).includes('侧栏对话来自「Needle solution」') && elementText(tree).includes('从「Needle solution」回退'),
+    'side conversations and rewind children show distinct Host relationships');
   const missing = LineageTreeNodes({ nodes: [{ id:'missing', status:'missing', children:[] }], collapsed:new Set(), t, onPreview() { throw Error('missing source cannot preview'); } });
   assert(!collectElements(missing).some(el => el.type === 'button' && el.props.className === 'dac-lineage-title'), 'missing source has no misleading preview action');
   const foldable = LineageTreeNodes({ nodes: forest, collapsed: new Set(), t,

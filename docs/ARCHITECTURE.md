@@ -2,9 +2,9 @@
 
 [English](ARCHITECTURE.en.md) · 中文 · [用户指南](USER_GUIDE.zh-CN.md)
 
-本文描述 2.0.11 的接口与行为；原生集成测试覆盖 DSH `0.1.7-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.5` 和 `0.2.3-alpha.2`。版本变更见[更新日志](../CHANGELOG.md)。运行时代码是接口与行为的依据；用户操作说明与本文应保持一致。
+本文描述 2.0.12的接口与行为。原生集成测试覆盖 DSH `0.1.7-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.5`、`0.2.3-alpha.2` 和 `0.3.0-rc.1`。版本变更见[更新日志](../CHANGELOG.md)。运行时代码是接口与行为的依据；用户操作说明与本文应保持一致。
 
-默认 JSONL 后端覆盖归档、取消归档、ZIP 导出与恢复，以及永久删除和失败回滚。`0.2.3-alpha.2` 需要 Node.js `^24.22.3 || >=26.13.1`。可选 SQLite 后端已验证列表、预览、归档/取消归档和 ZIP 导出；宿主尚未提供可安全回滚的导入或单会话删除接口，插件会拒绝 ZIP 恢复和永久删除，保留现有数据与备份。原生测试使用真实持久化组件和模拟的工作区/路由。`rc.5` 和 `alpha.2` 另用已发布的客户端组件执行模块加载、控件渲染、设置注册和卸载契约测试，每套 4 项，在 Ubuntu CI 强制执行；样式与布局不在这些测试范围内，不等同于完整 Web 界面验收。
+默认 JSONL 后端覆盖归档、取消归档、ZIP 导出与恢复，以及永久删除和失败回滚。`0.2.3-alpha.2` 和 `0.3.0-rc.1` 需要 Node.js `^24.22.3 || >=26.13.1`。可选 SQLite 后端已验证列表、预览、归档/取消归档和 ZIP 导出；宿主尚未提供可安全回滚的导入或单会话删除接口，插件会拒绝 ZIP 恢复和永久删除，保留现有数据与备份。原生测试使用真实持久化组件和模拟的工作区/路由。`0.2.2-rc.5`、`0.2.3-alpha.2` 和 `0.3.0-rc.1` 另用已发布的客户端组件执行模块加载、控件渲染、设置注册和卸载契约测试，每套 4 项，在 Ubuntu CI 强制执行；样式与布局不在这些测试范围内，不等同于完整 Web 界面验收。
 
 客户端通过能力探测复用公开 UI primitives。`HostModal` 为复杂业务内容使用官方无头 Modal，普通 `ConfirmDialog` 直接使用 Modal 的标题、说明及 footer；`ControlButton` 与 `ControlInput` 透传 ref、禁用状态和编辑事件。旧 Host 保留 HTML 兼容入口。原生按钮使用独立样式类，避免旧按钮 CSS 覆盖官方尺寸、颜色和悬停。菜单保留筛选定位与滚动约束，预览内容限制在外层弹窗边界内。原生弹窗拥有焦点层，旧文档级焦点陷阱仅在兼容模式注册。带插件归属标记的 portal 计入归档交互范围，避免设置保护被弹窗内点击提前解除。
 
@@ -125,7 +125,11 @@ apply 只接受凭据，不接受调用方增补会话 ID。每条执行前在�
 
 导出下载使用受保护 fetch，验证状态、ZIP 内容类型和附件 disposition，缓冲完整响应后才创建 Blob URL。端到端超时为五分钟，已声明及流式响应上限为 320 MiB 字节。该上限不是峰值堆内存保证，因为分块、连续缓冲区和 Blob 可能同时存在；非流式 WebView 回退也没有更强的通用内存上限。完成文案表示已开始下载，不表示浏览器已保存到磁盘。
 
-`/state` 与 `/unarchived` 返回独立的 `updatedAt` 排序字段。与 Host `ApiSessionList` 一致，活动会话读取 `sessionProjections.cachedSnapshot`，冷会话读取 `sessionProjectionCache.cachedSnapshot`；取创建时间与 `sessionListMetadata.lastPromptAt` 的较大值，缺失或读取失败时回退到创建时间。只读缓存，不重放事件、不更新投影文件；插件标签备注的 `metadataUpdatedAt` 不参与排序。前端「最近更新／最早更新」及工作区分组使用同一时间字段，时间相同时按会话 ID 确定顺序，缺失时间排最后；标题排序保持原行为。
+在 DSH `0.3.0-rc.1` 上，活动会话使用 `sessionProjections.getProjections`，未加载的会话使用 `getProjectionsFromCache`。归档列表只读标题和 `sessionListMetadata`，不会为缺失的缓存打开日志。旧格式的缓存只提供标题。旧宿主仍走原有的快照接口。
+
+`/state` 与 `/unarchived` 的 `updatedAt` 取创建时间与 `lastPromptAt` 中较晚的时间。读取失败时只用创建时间。分组、最近更新和最早更新使用同一字段，时间相同时按会话 ID 排序，缺失时间排最后。编辑标签或备注不会改变顺序。
+
+恢复 ZIP 后，插件通过 `sessionData.open` 只读核对会话身份、继承边界和持久化事件。RC.1 的 `sessionProjectionCache.write` 参数为活动会话，没有专门的离线写入接口。插件只向它提供核对过的身份及只读视图，避免重启会话或追加事件。若接口不接受该视图、数据不符或超时，插件保留已恢复的日志。带标题的会话会提示标题缓存异常。
 
 选择模式在客户端保存已选 ID 集合。全选从筛选后的 `group.items` 获取范围；工作区批量操作仍使用完整 `group.sessionIds`。隐藏选择显示数量，切换页面或取消清空集合，列表更新后剔除已不存在的 ID。操作确认捕获 ID 快照并复用现有导出、取消归档和删除接口。选择模式隐藏行内修改及全局／工作区菜单，保留预览，更多提供导出选中。
 
@@ -198,16 +202,21 @@ node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host
 npm ci --prefix test/fixtures/native-host-0.2.3-alpha.2 --ignore-scripts --include=optional
 node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.2.3-alpha.2
 node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.2.3-alpha.2 --test-file test/sqlite-host.test.mjs --expected-tests 4
+npm ci --prefix test/fixtures/native-host-0.3.0-rc.1 --ignore-scripts --include=optional
+node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.3.0-rc.1
+node scripts/run-native-integration.mjs --fixture-root test/fixtures/native-host-0.3.0-rc.1 --test-file test/sqlite-host.test.mjs --expected-tests 4
 npm ci --prefix test/fixtures/client-host-0.2.2-rc.5 --ignore-scripts --include=optional
 node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.2.2-rc.5
 npm ci --prefix test/fixtures/client-host-0.2.3-alpha.2 --ignore-scripts --include=optional
 node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.2.3-alpha.2
+npm ci --prefix test/fixtures/client-host-0.3.0-rc.1 --ignore-scripts --include=optional
+node scripts/check-client-host.mjs --fixture-root test/fixtures/client-host-0.3.0-rc.1
 npm pack --dry-run --json
 git diff --check
 ```
 
-原生集成命令会分别安装锁定的 `@deepseek-ai/dsh-session@0.1.7-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.5` 和 `0.2.3-alpha.2` fixtures，每套都要求九个原生集成用例全部执行且不能跳过；这是 CI 强制原生 Host 集成门禁的本地等价检查。
+每个旧版宿主运行 9 项 JSONL 测试。`0.3.0-rc.1` 新增侧栏对话和回退会话两项，共 11 项。两个支持 SQLite 的测试版本各运行 4 项 SQLite 测试。所有用例均须通过，不允许跳过。
 
-声明的 DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2` 范围仍以 Host 公开能力为准。发布自动化在 Ubuntu 上测试 Node.js 18，并在 Ubuntu、macOS 和 Windows 上测试 Node.js 24.22.3；Node.js 24.22.3 矩阵在三个平台上分别强制运行基于官方 `@deepseek-ai/dsh-session@0.1.7-rc.2`、`0.2.1-rc.2`、`0.2.1-rc.5`、`0.2.2-rc.1`、`0.2.2-rc.2`、`0.2.2-rc.3`、`0.2.2-rc.5` 和 `0.2.3-alpha.2` 的八套 Host 后端集成（每套 9/9）与打包检查，覆盖 v4 会话格式。[截图](../screenshots.json)使用虚构示例聊天展示当前界面。
+声明的 DSH `>=0.1.0-rc.7 || 0.2.3-alpha.2 || 0.3.0-rc.1` 范围以宿主实际提供的功能为准。CI 在 Ubuntu 上使用 Node.js 18 运行单元测试，在 Ubuntu、macOS 和 Windows 上使用 Node.js 24.22.3 运行九个版本的宿主集成测试及打包检查。[截图](../screenshots.json)使用虚构示例聊天展示当前界面。
 
 永久删除在最终读取子代理关系前先取消并释放活动代理。完整后代集合以可选 `cascadeSessionIds` 保存到父会话的 `purge-pending` 记录；父目录消失后也保留该记录，直到所有子代理清理完成。用户明确重试时据此恢复级联，不跨越分叉或已有独立删除任务的子树。待重试记录清空前不要降级到不支持此字段的版本。

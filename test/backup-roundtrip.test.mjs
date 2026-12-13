@@ -13,6 +13,7 @@ import { apply as applyPlugin } from '../lib/index.js';
 const apply = applyPlugin;
 import { createExportZip, planExport } from '../lib/export.js';
 import { createDeletionTaskStore } from '../lib/deletion-tasks.js';
+import { nativeSessionFactory } from './native-session.mjs';
 
 // Opt in to the installed official backend without depending on a user's store.
 // DSH_NATIVE_MODULE_ROOT points at the Host's node_modules directory.
@@ -25,9 +26,9 @@ const native = async name => import(pathToFileURL(join(nativeRoot, '@deepseek-ai
 // The pinned Host decides which session format is current; every header this
 // file fabricates has to carry that version or the Host rejects it outright.
 // 3 is the floor for the oldest Host this fixture supports.
-const sessionFormatVersion = nativeRoot
-  ? (await native('dsh-session')).SESSION_FORMAT_VERSION
-  : 3;
+const sessionApi = nativeRoot ? await native('dsh-session') : undefined;
+const sessionFormatVersion = sessionApi?.SESSION_FORMAT_VERSION ?? 3;
+const usesSessionData = sessionApi !== undefined && !sessionApi.Session?.create;
 
 async function locateSessionArtifact(persistence, header) {
   if (typeof persistence.locate === 'function') return persistence.locate(header);
@@ -42,6 +43,20 @@ async function smallBackup(id, root) {
     inspect: async () => ({ meta, events, inheritedEventCount: 0 }), generatorVersion: 'test' });
   const [bytes] = await Promise.all([buffer(zip.stream), zip.completion]);
   return { bytes, meta, events };
+}
+
+// A v1 archive for an ordinary session did not store the inherited cut.
+function asV1Backup(bytes) {
+  const files = unzipSync(bytes);
+  const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
+  manifest.version = 1;
+  files['manifest.json'] = strToU8(JSON.stringify(manifest));
+  const recordName = manifest.sessions[0].files.json;
+  const record = JSON.parse(new TextDecoder().decode(files[recordName]));
+  record.version = 1;
+  delete record.source.inheritedEventCount;
+  files[recordName] = strToU8(JSON.stringify(record));
+  return Buffer.from(zipSync(files));
 }
 
 async function confirmedDelete(f, path, sessionIds) {
@@ -71,6 +86,7 @@ async function fixture(t, { projections = false } = {}) {
   await ctx.plugin(persistencePlugin.default ?? persistencePlugin, { root: join(root, 'sessions') }).await();
   const raw = ctx.get('sessionPersistence');
   assert.ok(raw, 'official persistence plugin must provide its service');
+  const Session = await nativeSessionFactory(ctx, native);
   let cache;
   if (projections) {
     const { Service } = await native('cordis');
@@ -85,9 +101,18 @@ async function fixture(t, { projections = false } = {}) {
     storage.backend.register('json', backend);
     const domain = new DomainFacility(ctx, { backend: 'json' });
     ctx.provide('storageDomain', domain);
-    ctx.provide('sessions', { get() { throw new Error('cold restore must not activate sessions'); } });
+    // 0.3's cache checks whether the checkpoint belongs to a live Session.
+    // No Session is attached or activated in this fixture.
+    ctx.provide('sessions', { get() {
+      if (!usesSessionData) throw new Error('cold restore must not activate sessions');
+      return undefined;
+    } });
     const registry = new Projections(ctx);
     await registry.register(titleProjectionDefinition);
+    if (usesSessionData) {
+      const { SessionQueryEngine } = await native('dsh-session-query');
+      await new SessionQueryEngine(ctx)[Service.init]();
+    }
     cache = new Cache(ctx, { writeEveryEvents: 10, writeIntervalMs: 1000 });
     await cache[Service.init]();
     t.after(async () => { await domain.closeAll(); await backend.close(); });
@@ -103,6 +128,7 @@ async function fixture(t, { projections = false } = {}) {
     async setState(state) { this.state = state; } };
   const routes = new Map();
   const services = { workspaceRegistry: registry, sessionPersistence: raw, sessionProjectionCache: cache,
+    sessionData: ctx.get('sessionData'), sessionProjections: ctx.get('sessionProjections'),
     sessions: { get: () => undefined },
     webServer: { register({ path, handler }) { routes.set(path, handler); } } };
   apply({ get: key => services[key], on() {}, logger: { warn() {} },
@@ -133,7 +159,7 @@ async function fixture(t, { projections = false } = {}) {
     assert.equal(response.status, 200, response.bytes.toString());
     return response.json();
   }
-  return { root, raw, registry, workspace, call, inspect, cache };
+  return { root, raw, registry, workspace, call, inspect, cache, Session, projections: services.sessionProjections };
 }
 
 test('official modern backend: export, permanent delete, import, preview, unarchive, and reopen', { skip: !nativeRoot }, async t => {
@@ -160,16 +186,7 @@ test('official modern backend: export, permanent delete, import, preview, unarch
   assert.equal(await f.raw.stat(id), undefined);
 
   // The user's existing v1 ZIP remains restorable after the upgrade.
-  const files = unzipSync(exported.bytes);
-  const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
-  manifest.version = 1;
-  files['manifest.json'] = strToU8(JSON.stringify(manifest));
-  const recordName = manifest.sessions[0].files.json;
-  const record = JSON.parse(new TextDecoder().decode(files[recordName]));
-  record.version = 1;
-  delete record.source.inheritedEventCount;
-  files[recordName] = strToU8(JSON.stringify(record));
-  const preview = await f.inspect(Buffer.from(zipSync(files)));
+  const preview = await f.inspect(asV1Backup(exported.bytes));
   assert.equal(preview.sessions[0].conflict, false);
   const restored = await f.call('/import/restore', { token: preview.token, nonce: preview.nonce, sessionIds: [id] });
   assert.equal(restored.status, 200, restored.bytes.toString());
@@ -206,7 +223,7 @@ test('official modern backend: export, permanent delete, import, preview, unarch
 
 test('official modern backend: a fork backup restores its inherited cut without its parent', { skip: !nativeRoot }, async t => {
   const f = await fixture(t);
-  const { Session } = await native('dsh-session');
+  const { Session } = f;
   const id = 'session-fork-backup';
   const header = { version: sessionFormatVersion, id, createdAt: 42, cwd: f.root, isSeeded: true, parentSession: 'missing-parent' };
   const seed = [{ seq: 0, time: 42, type: 'session/title', data: { title: 'Parent title', messageSeqs: [], source: { kind: 'user' } } }];
@@ -406,35 +423,87 @@ test('official modern backend: cascade preserves forks and unrelated sessions', 
   await untouched.close();
 });
 
+// These origins are not legal in the older pinned Hosts, even those on v4.
+for (const origin of usesSessionData ? ['side', 'rewind'] : []) {
+  test(`official JSONL: a ${origin} child preserves the inventory and its archived source`, async t => {
+    const f = await fixture(t);
+    const parent = { version: sessionFormatVersion, id: 'session-source', createdAt: 42, cwd: f.root, isSeeded: false };
+    const child = { ...parent, id: `session-${origin}`, createdAt: 84, isSeeded: true, parentSession: parent.id, origin };
+    const seed = [{ seq: 0, time: 43, type: 'session/title',
+      data: { title: 'Source title', messageSeqs: [], source: { kind: 'user' } } }];
+    const fork = f.Session.create(child.id, seed, child, seed.length);
+    fork.append('turn/start', { turn: 1 });
+    for (const [header, events] of [[parent, seed], [child, fork.snapshotEvents()]]) {
+      const handle = await f.raw.create(header, { inheritedEventCount: header.isSeeded ? seed.length : 0 });
+      try { await handle.append(events); await handle.flush(); }
+      finally { await handle.close(); }
+      await f.workspace.attachSession(header.id);
+    }
+    await f.registry.archiveSession(parent.id);
+    const archived = await f.call('/state');
+    assert.equal(archived.status, 200, archived.bytes.toString());
+    assert.equal(archived.json().sessions.find(row => row.id === parent.id).createdAt, parent.createdAt);
+    const unarchived = await f.call('/unarchived');
+    assert.equal(unarchived.status, 200, unarchived.bytes.toString());
+    assert.equal(unarchived.json().sessions.find(row => row.id === child.id).origin, origin);
+    const lineage = await f.call('/lineage');
+    assert.equal(lineage.status, 200, lineage.bytes.toString());
+    const source = lineage.json().roots.find(row => row.id === parent.id);
+    assert.equal(source.status, 'archived');
+    assert.equal(source.children.find(row => row.id === child.id).origin, origin);
+  });
+}
 
-test('official projection cache publishes restored ordinary and seeded titles to cold listing', { skip: !nativeRoot }, async t => {
+test('official projection cache publishes restored titles and prompt times to cold listing', { skip: !nativeRoot }, async t => {
   const f = await fixture(t, { projections: true });
-  const { Session } = await native('dsh-session');
-  for (const isSeeded of [false, true]) {
-    const id = `session-cache-${isSeeded}`;
+  const { Session } = f;
+  const records = [
+    { id: 'session-cache-false', isSeeded: false, title: 'Restored title' },
+    { id: 'session-cache-true', isSeeded: true, title: 'Restored title' },
+  ];
+  if (usesSessionData) records.push({ id: 'session-cache-untitled', isSeeded: false, title: null, v1: true });
+  for (const { id, isSeeded, title, v1 } of records) {
     const meta = { version: sessionFormatVersion, id, createdAt: 42, cwd: f.root, isSeeded,
       ...(isSeeded ? { parentSession: 'missing-parent' } : {}) };
     const seed = [{ seq: 0, time: 42, type: 'session/title',
       data: { title: 'Inherited title', messageSeqs: [], source: { kind: 'user' } } }];
     const session = Session.create(id, isSeeded ? seed : [], meta, isSeeded ? 1 : 0);
-    session.append('session/title', { title: 'Restored title', messageSeqs: [], source: { kind: 'user' } });
-    const events = session.snapshotEvents();
-    const zip = await createExportZip({ plan: planExport([{ id, title: 'Restored title', workspaceId: f.workspace.id }]),
+    if (title !== null) session.append('session/title', { title, messageSeqs: [], source: { kind: 'user' } });
+    if (usesSessionData) {
+      session.append('turn/start', { turn: 1 });
+      session.append('user/message', { id: 'message-greeting', role: 'user', source: { kind: 'user' },
+        content: [{ type: 'text', text: 'Later human prompt' }] }, { surfaceOp: 'append' });
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+    }
+    // Distinguish creation, last human prompt and end-of-turn even on fast CI.
+    const events = session.snapshotEvents().map(event => usesSessionData ? { ...event, time: 100 + event.seq } : event);
+    const zip = await createExportZip({ plan: planExport([{ id, title, workspaceId: f.workspace.id }]),
       inspect: async () => ({ meta, events, inheritedEventCount: isSeeded ? 1 : 0 }), generatorVersion: 'test' });
     const [bytes] = await Promise.all([buffer(zip.stream), zip.completion]);
-    const inspected = await f.inspect(bytes);
+    const inspected = await f.inspect(v1 ? asV1Backup(bytes) : bytes);
     const response = await f.call('/import/restore', { token: inspected.token, nonce: inspected.nonce, sessionIds: [id] });
     assert.equal(response.status, 200, response.bytes.toString());
     assert.deepEqual(response.json().restored, [id]);
-    const legacy = f.cache.cachedSnapshot.length >= 3;
+    const legacy = !usesSessionData && f.cache.cachedSnapshot.length >= 3;
     assert.deepEqual(response.json().warnings, legacy && isSeeded
       ? [{ id, reason: 'title-publication-degraded', detail: 'seeded-cold-list-unsupported' }] : []);
-    const observed = legacy ? f.cache.cachedSnapshot(meta, isSeeded ? 1 : 0, ['title'])
+    const observed = usesSessionData ? f.projections.getProjectionsFromCache(meta, ['title', 'sessionListMetadata'])
+      : legacy ? f.cache.cachedSnapshot(meta, isSeeded ? 1 : 0, ['title'])
       : f.cache.cachedSnapshot(meta, ['title']);
-    assert.equal(observed.values.title, 'Restored title');
+    assert.ok(observed, `missing cold projection for ${id}`);
+    assert.equal(observed.values.title, title);
     assert.equal(observed.asOfSeq, events.at(-1).seq);
     const listed = (await f.call('/state')).json().sessions.find(row => row.id === id);
-    assert.equal(listed.title, legacy && isSeeded ? null : 'Restored title', 'list uses official saved projection without activating the session');
+    assert.equal(listed.title, legacy && isSeeded ? null : title, 'list uses official saved projection without activating the session');
+    if (usesSessionData) {
+      const promptAt = events.find(event => event.type === 'user/message').time;
+      assert.equal(observed.values.sessionListMetadata.lastPromptAt, promptAt);
+      assert.equal(listed.updatedAt, promptAt);
+      await f.registry.unarchiveSession(id);
+      const active = await f.call('/unarchived');
+      assert.equal(active.status, 200, active.bytes.toString());
+      assert.equal(active.json().sessions.find(row => row.id === id).updatedAt, promptAt);
+    }
     const handle = await f.raw.open(id, 'read');
     assert.equal(handle.inheritedEventCount, isSeeded ? 1 : 0);
     assert.deepEqual((await handle.read()).events, events);

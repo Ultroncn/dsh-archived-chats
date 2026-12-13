@@ -13,6 +13,7 @@ import { createExportZip, planExport } from '../lib/export.js';
 import { createMetadataStore } from '../lib/metadata.js';
 import { resolvePersistenceCompat } from '../lib/persistence-compat.js';
 import { createRestoreAdapter } from '../lib/restore.js';
+import { nativeSessionFactory } from './native-session.mjs';
 
 // SQLite is an explicit Host opt-in. Never open the user's persistence root.
 const nativeRoot = process.env.DSH_NATIVE_MODULE_ROOT;
@@ -107,7 +108,7 @@ async function fixture(t) {
     const manifest = JSON.parse(new TextDecoder().decode(files['manifest.json']));
     return JSON.parse(new TextDecoder().decode(files[manifest.sessions[0].files.json]));
   }
-  return { root, raw, registry, workspace, call, read, record, seed, exportSession };
+  return { ctx, root, raw, registry, workspace, call, read, record, seed, exportSession };
 }
 
 test('official SQLite: archived and unarchived preview and ZIP export preserve stored messages', { skip: !nativeRoot }, async t => {
@@ -179,7 +180,7 @@ test('official SQLite: ZIP restore refuses before creating an unrollbackable ses
 
 test('official SQLite: exported fork retains its inherited cut and excludes later parent messages', { skip: !nativeRoot }, async t => {
   const f = await fixture(t);
-  const { Session } = await native('dsh-session');
+  const Session = await nativeSessionFactory(f.ctx, native);
   const parent = await f.seed('sqlite-fork-parent');
   const meta = { ...parent.meta, id: 'sqlite-fork-child', isSeeded: true, parentSession: parent.meta.id };
   const session = Session.create(meta.id, parent.events, meta, parent.events.length);

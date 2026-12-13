@@ -8,7 +8,7 @@ export interface LineageNode {
   id: string;
   parentSession: string | null;
   seedLength: number | null;
-  origin: 'subagent' | null;
+  origin: 'subagent' | 'side' | 'rewind' | null;
   delegationDepth: number;
   title: string | null;
   createdAt: number | null;

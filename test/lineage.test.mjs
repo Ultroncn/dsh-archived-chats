@@ -286,6 +286,19 @@ test('v4 lineage uses isSeeded without inventing a header event count', () => {
   assert.equal(graph.roots[0].children.find(n => n.id === 'agent').isSeeded, false);
 });
 
+test('v4 side and rewind children retain their source without implying delegation', () => {
+  const graph = projectLineage({ archivedIds: ['source'], headers: [
+    { id: 'source', version: 4, createdAt: 1, isSeeded: false },
+    { id: 'side', version: 4, createdAt: 2, parentSession: 'source', isSeeded: true, origin: 'side' },
+    { id: 'replacement', version: 4, createdAt: 3, parentSession: 'source', isSeeded: true, origin: 'rewind' },
+  ] });
+  assert.deepEqual(graph.diagnostics, []);
+  assert.equal(graph.roots[0].status, 'archived');
+  assert.deepEqual(graph.roots[0].children.map(node => [node.origin, node.parentSession, node.status]), [
+    ['side', 'source', 'active'], ['rewind', 'source', 'active'],
+  ]);
+});
+
 test('legacy lineage seed counts are compatible while unknown lineage stays unknown', () => {
   const graph = projectLineage({ headers: [
     { id: 'legacy', version: 3, seedLength: 3 },
