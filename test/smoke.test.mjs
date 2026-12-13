@@ -1192,14 +1192,13 @@ function makeElement(tag) {
   createdElements.push(el);
   return el;
 }
-let mockDialogs = [];
 const documentMock = {
   createElement: (tag) => makeElement(tag),
   head: { appendChild: (c) => headChildren.push(c) },
   body: { children: [], appendChild(child) { this.children.push(child); child.parentNode = this; return child; } },
   activeElement: null,
   contains: () => true,
-  querySelectorAll: (sel) => (sel === '[role="dialog"]' ? mockDialogs : []),
+  querySelectorAll: () => [],
   getElementById: (id) => createdElements.find((e) => e.id === id && !e.removed) || null,
 };
 const documentListeners = new Map();
@@ -1207,12 +1206,6 @@ documentMock.addEventListener = (event, handler) => documentListeners.set(event,
 documentMock.removeEventListener = (event, handler) => {
   if (documentListeners.get(event) === handler) documentListeners.delete(event);
 };
-const observers = [];
-class MockMutationObserver {
-  constructor(cb) { this.cb = cb; observers.push(this); }
-  observe(target, opts) { this.target = target; this.opts = opts; }
-  disconnect() { this.disconnected = true; }
-}
 const storageMap = new Map();
 function MarkdownTextStub(props) { return { type: 'markdown-stub', props }; }
 function ToastStub(props) { return { type: 'native-toast-stub', props }; }
@@ -1265,7 +1258,6 @@ const windowMock = {
     setItem: (k, v) => storageMap.set(k, String(v)),
     removeItem: (k) => storageMap.delete(k),
   },
-  MutationObserver: MockMutationObserver,
 };
 const clientCalls = { localeRegister: [], slotRegister: [], effects: [], sidebarRefresh: 0, workspaceArchive: [], workspaceRefresh: 0 };
 const clientServices = {
@@ -1551,7 +1543,7 @@ console.log('\n[11a] locale dictionaries — all eight host languages share one 
     assert(invalidKeys.length === 0, `${lang} translations have text and preserve placeholders (invalid keys: ${invalidKeys.join(', ')})`);
   }
 }
-	  assert(clientCalls.slotRegister.length === 1, `only the settings section registers (got ${clientCalls.slotRegister.length})`);
+	  assert(clientCalls.slotRegister.length === 2, 'the settings section and its navigation icon register together');
 	  const settingsRegistration = clientCalls.slotRegister.find((entry) => entry.meta?.name === 'settings.section');
 	  const overlayRegistration = clientCalls.slotRegister.find((entry) => entry.meta?.name === 'shell.overlay');
 	  const workspaceActionRegistration = clientCalls.slotRegister.find((entry) => entry.meta?.name === 'sidebar.workspaces.workspace.action');
@@ -1917,7 +1909,7 @@ console.log('\n[11a] client half — responsive host marker follows the loaded p
     getAttribute: (name) => attrs.get(name) ?? null,
     removeAttribute: (name) => attrs.delete(name),
   };
-  loadedTree.props.ref.current = { closest: () => hostDialog };
+  loadedTree.props.ref({ closest: () => hostDialog });
   harness.flushEffects();
   assert(attrs.get('data-dac-section-active') === '1', 'host dialog is marked after the loading state mounts the archive page');
   harness.unmount();
@@ -2474,6 +2466,11 @@ console.log('\n[11c] client half — archive insights UI');
     'compact rows do not introduce single-chat export controls');
   const styleText = headChildren.find((child) => child.id === 'dsh-archived-chats-css')?.textContent ?? '';
   assert(styleText.includes('.dac-iconbtn{') && styleText.includes('width:28px;height:28px'), 'row icon dimensions remain stable');
+  assert(/\.dac-native-control\.dac-native-iconbtn\{[^}]*padding:0[;}]/.test(styleText)
+    && /\.dac-native-control\.dac-native-iconbtn>svg\{flex:none[;}]/.test(styleText),
+    'later Host small-button padding must not squeeze a 28px icon button to 8px');
+  assert(/\.dac-native-modal\[role="dialog"\]\{[^}]*width:auto;[^}]*padding:0;/.test(styleText),
+    'headless dialogs size to their content even when the Host 380px dialog rule loads last');
   assert(styleText.includes('.dac-action-trigger{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);')
     && styleText.includes('.dac-unarchive{border:1px solid var(--dsw-alias-border-l2);border-radius:var(--dsw-radius-md);')
     && styleText.includes('.dac-btn-danger{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:var(--dsw-radius-md);'),
@@ -3069,6 +3066,8 @@ console.log('\n[11d] client half — full-text results and archived conversation
     const visibleAssistant = clientExports.__test.buildPreviewNodes(previewElement.props.preview.messages, previewElement.props.preview.session.id)[1];
     const assistantActions = previewElements.find((element) => element.type?.name === 'PreviewActions' && element.props?.node?.key === visibleAssistant.key);
     const copyButton = collectElements(assistantActions).find((element) => element.type === 'button' && element.props?.['aria-label'] === '复制');
+    assert(collectElements(copyButton).some(el => el.type === 'svg' && el.props.width === 16),
+      'preview copy uses the standard icon and keeps its accessible label');
     await copyButton?.props.onClick();
     assert(copied[0] === clientExports.__test.previewCopyText(visibleAssistant), 'preview copy action writes the visible node text to the clipboard');
     Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async () => { throw new Error('permission denied'); } } } });
@@ -3079,17 +3078,27 @@ console.log('\n[11d] client half — full-text results and archived conversation
     try { await failedCopyButton?.props.onClick(); } catch { rejectedCopy = true; }
     failedCopyTree = failedCopyHarness.render(assistantActions.props);
     const failedCopyElements = collectElements(failedCopyTree);
+    const retryCopy = failedCopyElements.find(el => el.type === 'button' && el.props?.['aria-label'] === '复制');
     assert(!rejectedCopy
       && failedCopyElements.some((element) => element.props?.role === 'alert' && elementText(element).includes('无法复制'))
-      && failedCopyElements.some((element) => element.type === 'button' && elementText(element) === '复制'),
+      && retryCopy && !retryCopy.props.disabled,
     'clipboard denial is handled locally, announced accessibly, and leaves Copy retryable');
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async text => copied.push(text) } } });
+    await retryCopy?.props.onClick();
+    const retried = collectElements(failedCopyHarness.render(assistantActions.props));
+    assert(copied.length === 2 && copied[1] === copied[0] && !retried.some(el => el.props?.role === 'alert')
+      && retried.some(el => el.type === 'button' && el.props?.['aria-label'] === '已复制'),
+    'successful retry copies the same message, clears the error and announces success');
     failedCopyHarness.unmount();
     if (savedNavigator === undefined) delete globalThis.navigator;
     else Object.defineProperty(globalThis, 'navigator', savedNavigator);
 
+    const stableMessage = findComponentElement(previewTree, 'PreviewMessage');
     turnObserver?.callback([{ isIntersecting: true, intersectionRatio: 0.8, target: previewTargets[1] }]);
     previewTree = previewHarness.render(previewElement.props);
     previewElements = collectElements(previewTree);
+    assert(stableMessage && findComponentElement(previewTree, 'PreviewMessage') === stableMessage,
+      'scrolling the timeline preserves existing message elements and refs');
     const secondRailButton = previewElements.find((element) => element.type === 'button' && element.props?.['aria-label'] === '转到第 2 条消息');
     assert(secondRailButton?.props['aria-current'] === 'true', 'turn rail marks the currently visible node');
 
@@ -3712,7 +3721,10 @@ console.log('\n[11f] client half — recycle navigation and management');
     let copiedId;
     try {
       Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { clipboard: { writeText: async value => { copiedId = value; } } } });
-      await collectElements(seedRow).find(element => element.props?.['aria-label'] === `复制 ID ${seedId}`).props.onClick();
+      const copyId = collectElements(seedRow).find(element => element.props?.['aria-label'] === `复制 ID ${seedId}`);
+      assert(collectElements(copyId).some(el => el.type === 'svg' && el.props.width === 16),
+        'lineage copy uses a 16px glyph');
+      await copyId.props.onClick();
       const copiedTree = familyHarness.render({ t });
       assert(copiedId === seedId && collectElements(copiedTree).some(element => element.props?.['aria-label'] === `已复制 ${seedId}`)
         && !findComponentElement(copiedTree, 'LineageCanvas'),
@@ -4158,6 +4170,8 @@ console.log('\n[11g] client half — permanent deletion and recoverable project 
   let elements = collectElements(tree);
   const renderArchive = () => harness.render({ t, refreshSidebar: () => {} });
   const rowDelete = archiveRowDelete(renderArchive(), 'Undo Alpha');
+  assert(collectElements(rowDelete).some(el => el.type === 'svg' && el.props.width === 16),
+    'row delete uses a 16px glyph without changing the button target');
   await rowDelete?.props.onClick();
   tree = harness.render({ t, refreshSidebar: () => {} });
   const deleteDialog = findComponentElement(tree, 'ConfirmDialog');
@@ -5242,64 +5256,44 @@ console.log('\n[12] client half — sidebar refresh inject face');
   clientServices.sessions = { refresh: () => { clientCalls.sidebarRefresh += 1; return Promise.resolve(); } };
 }
 
-console.log('\n[13] client half — settings nav icon patch');
+console.log('\n[13] client half — settings icon uses the section id, not the Host DOM');
 {
-  assert(observers.length === 1, `one MutationObserver installed (got ${observers.length})`);
-  assert(observers[0].opts?.subtree === true && observers[0].opts?.childList === true, 'observer watches the body subtree');
-  const gearSvg = { dataset: {}, attrs: { width: '16', height: '16' }, innerHTML: '<circle cx="12" cy="12" r="3"/>', setAttribute(k, v) { this.attrs[k] = v; } };
-  const otherSvg = { dataset: {}, attrs: {}, innerHTML: '<circle cx="12" cy="12" r="3"/>', setAttribute(k, v) { this.attrs[k] = v; } };
-  const ownButton = { textContent: '归档管理', querySelector: (sel) => (sel === 'svg' ? gearSvg : null) };
-  const otherButton = { textContent: '通用', querySelector: (sel) => (sel === 'svg' ? otherSvg : null) };
-  const localizedButtons = Object.values(clientCalls.localeRegister[0].dicts).map(({ nav }) => {
-    const svg = { dataset: {}, attrs: {}, innerHTML: '', setAttribute(k, v) { this.attrs[k] = v; } };
-    return { textContent: nav, querySelector: (sel) => (sel === 'svg' ? svg : null) };
-  });
-  mockDialogs = [{ querySelectorAll: (sel) => (sel === 'nav button' ? [ownButton, ...localizedButtons, otherButton] : []) }];
-  observers[0].cb();
-  assert(gearSvg.dataset.dacPatched === '1', 'our nav button icon marked as patched');
-  assert(localizedButtons.every(button => button.querySelector('svg').dataset.dacPatched === '1'
-    && button.querySelector('svg').innerHTML === gearSvg.innerHTML),
-    'every localized settings entry receives the same archive icon');
-  assert(gearSvg.attrs.viewBox === '0 0 24 24', 'archive icon viewBox applied');
-  assert(gearSvg.attrs.width === '16' && gearSvg.attrs.height === '16'
-    && gearSvg.attrs['stroke-width'] === '2' && gearSvg.attrs.stroke === 'currentColor',
-  'archive nav glyph preserves host dimensions and color with legible small-size strokes');
-  assert(gearSvg.innerHTML.includes('<rect'), `archive-box paths injected (got ${gearSvg.innerHTML.slice(0, 40)}…)`);
-  assert(otherSvg.dataset.dacPatched === undefined, 'other sections keep their own icon');
-  observers[0].cb();
-  assert(gearSvg.innerHTML.includes('<rect'), 're-patching is idempotent');
-  mockDialogs = [];
+  const icon = clientCalls.slotRegister.find(entry => entry.meta.name === 'settings.section.icon');
+  assert(icon?.meta.id === 'archived-chats', 'the Host icon and settings section have matching ids');
+  const fallback = icon.component({ size: 16, active: false });
+  assert(fallback.type === 'svg' && fallback.props.width === 16 && fallback.props.height === 16,
+    'the fallback archive icon honors the Host size without the optional icon primitive');
+  assert(!clientSource.includes('MutationObserver') && !clientSource.includes('dacPatched'),
+    'settings navigation does not need a document-wide observer or SVG patches');
 }
 
-console.log('\n[13b] client half — nav icon patch degrades safely on an unknown host DOM');
+console.log('\n[13b] client half — list and graph dates reuse locale-specific formatters');
 {
-  let defensiveModule = null;
-  const hostileWindow = {
-    ...windowMock,
-    __ModuleLoader__: { load: (def) => { defensiveModule = def; } },
-    MutationObserver: class {
-      observe() { throw new Error('observer rejected host root'); }
-      disconnect() {}
+  let definition;
+  const requests = [];
+  const localIntl = {
+    DateTimeFormat: class extends Intl.DateTimeFormat {
+      constructor(locale, options) {
+        super(locale, options);
+        requests.push([locale, options.month]);
+      }
     },
   };
-  const hostileDocument = {
-    ...documentMock,
-    body: {},
-    querySelectorAll: () => { throw new Error('host settings DOM changed'); },
-  };
-  const fn = new Function('window', 'document', 'require', clientSource);
-  fn(hostileWindow, hostileDocument, (name) => moduleTable[name]);
-  const defensiveExports = defensiveModule?.factory((name) => moduleTable[name]);
-  let threw = false;
-  try {
-    defensiveExports.apply({
-      ...clientCtx,
-      slots: { inject: (_name, register) => register(), register: () => () => {} },
-    });
-  } catch {
-    threw = true;
+  new Function('window', 'document', 'Intl', clientSource)(
+    { __ModuleLoader__: { load: row => { definition = row; } } }, documentMock, localIntl);
+  const { LineageTreeNodes } = definition.factory(name => moduleTable[name]).__test;
+  const nodes = Array.from({ length: 100 }, (_, i) => ({
+    id: 'node-' + i, status: 'archived', createdAt: 1700000000000 + i * 60000, children: [],
+  }));
+  for (const locale of ['zh-CN', 'en-US', 'zh-CN']) {
+    const t = key => key === 'locale.intl' ? locale : key;
+    const tree = LineageTreeNodes({ nodes, t });
+    const dates = collectElements(tree).filter(row => row.props?.className === 'dac-lineage-created');
+    assert(dates.length === nodes.length && dates[0].props.title !== dates[1].props.title,
+      'each row keeps its own date when sharing formatters in ' + locale);
   }
-  assert(!threw, 'host DOM or observer changes cannot prevent the plugin section from loading');
+  assert(requests.flat().join() === 'zh-CN,long,zh-CN,short,en-US,long,en-US,short',
+    'full and compact formatters are constructed only once per language');
 }
 
 console.log('\n[13c] client half — locale tables stay complete and unambiguous');
@@ -5407,10 +5401,9 @@ console.log('\n[13e] client half — official Host slot compatibility and dispos
   };
   clientExports.apply(disposalCtx);
   for (const cleanup of cleanups.reverse()) cleanup();
-  assert(injectedSlots.join('|') === 'settings.section'
-    && registrations.length === 1
-    && registrations[0].meta?.name === 'settings.section',
-  'the plugin only registers settings and leaves the official overlay alone');
+  assert(injectedSlots.join('|') === 'settings.section|settings.section.icon'
+    && registrations.map(entry => entry.meta.name).join('|') === injectedSlots.join('|'),
+  'the plugin only registers its settings section and icon, leaving the official overlay alone');
   assert(registrations.every((entry) => entry.meta?.store === undefined)
     && !clientSource.includes('@deepseek-ai/dsh-client-store'),
   'settings-owned workspace archive state has no optional client-store dependency');
@@ -5420,13 +5413,13 @@ console.log('\n[13e] client half — official Host slot compatibility and dispos
     ...clientCtx,
     locale: disposalCtx.locale,
     slots: {
-      inject: (_name, callback) => callback(),
+      inject: (name, callback) => { if (name === 'settings.section') callback(); },
       register: (meta, component) => { officialHostRegistrations.push({ meta, component }); return () => {}; },
     },
     effect: (factory) => { factory(); },
   });
   assert(officialHostRegistrations.map((entry) => entry.meta?.name).join('|') === 'settings.section',
-  'an official Host without an unreleased workspace action slot preserves settings');
+  'an older Host without a navigation icon slot still shows the archive section');
 }
 
 console.log('\n[14] host half — an unreadable recycle catalog fails mutations closed');

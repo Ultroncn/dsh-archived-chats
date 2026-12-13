@@ -34,7 +34,7 @@ Gestión de chats archivados añade a DeepSeek Harness herramientas para buscar,
 - **Copias de seguridad portátiles.** Exporta e importa archivos ZIP con JSON y Markdown. La importación muestra una vista previa antes de escribir datos y omite los ID que ya existen para evitar sobrescrituras.
 - **Origen y ramificaciones de las conversaciones.** La vista de solo lectura **Orígenes y ramas** muestra de dónde vienen los chats, sus ramificaciones y las relaciones con subagentes en todos los espacios de trabajo, tanto para chats archivados como sin archivar.
 
-> Esta guía corresponde a la versión 2.0.12. Las antiguas funciones de recuperación se han retirado y las tareas de eliminación permanente permiten reintentos explícitos.
+> Esta guía corresponde a la versión 2.0.13. Las antiguas funciones de recuperación se han retirado y las tareas de eliminación permanente permiten reintentos explícitos.
 
 ## Instalación
 

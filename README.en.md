@@ -40,11 +40,13 @@ Archive Management adds conversation search, organization and backups to DeepSee
 </p>
 -->
 
-> This document describes version 2.0.12. Previous recovery features are removed, with explicit retries for permanent-deletion tasks.
+> This document describes version 2.0.13. Previous recovery features are removed, with explicit retries for permanent-deletion tasks.
 
 ## Install and open
 
 Find `dsh-archived-chats` in the DSH plugin market, verify author **Ultroncn**, and install. Follow the host's restart prompt, then open **Settings → Archive Management** (Chinese: **设置 → 归档管理**).
+
+On Desktop, install and manage the plugin in the app. Desktop and Web share UI components and keep separate plugin profiles. The `web` commands below are examples for a Web profile.
 
 Alternatively, use the CLI. `web` is an example profile; replace it with your running DSH profile and use the same profile for updates and removal:
 
@@ -100,6 +102,8 @@ Installing an older release can restore its earlier cleanup rules. Before downgr
 ## Compatibility
 
 On DSH `0.3.0-rc.1`, archive rows and the lineage graph identify side conversations and rewinds. After ZIP restore, the plugin can read titles from the Host cache and sort chats by their last user prompt.
+
+Desktop uses the Host’s settings icon slot, user message bubbles and controls when available. Earlier Hosts without the icon slot keep their default icon. When the Host enables experimental script and style isolation, the preview uses its document portal. Scrolling updates the timeline highlight without rebuilding message rows. Escape dismisses one dialog at a time.
 
 The default JSONL backend covers archive/unarchive, ZIP export/restore, permanent deletion and failure rollback. `0.2.3-alpha.2` and `0.3.0-rc.1` require Node.js `^24.22.3 || >=26.13.1`. The optional SQLite backend is tested for inventory, preview, archive/unarchive and ZIP export. The Host has no rollback-safe import or per-session deletion API for this shared store, so the plugin refuses ZIP restore and permanent deletion while preserving existing data and backups. Native tests use real persistence components with simulated workspace/routes; they are not a full Web UI acceptance test.
 

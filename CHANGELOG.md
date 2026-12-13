@@ -4,6 +4,22 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
+## 2.0.13 — 2026-12-14
+
+### 中文
+
+- 修复桌面端部分加载顺序下复制、删除图标缩小和对话预览过窄的问题。预览里的复制操作改用宿主图标。
+- 修复 DeepSeek Harness 0.3 启用样式隔离后长对话预览布局错乱、无法滚动的问题。按 Esc 关闭预览或标签编辑时保留设置页。
+- 归档入口通过宿主的图标插槽显示，旧版宿主保留默认图标。预览优先使用宿主的消息气泡，滚动时减少重复渲染，列表和谱系图复用日期格式化器。
+- 会话存储、备份恢复和永久删除规则保持不变。
+
+### English
+
+- Keep copy and delete icons at their intended size and chat previews at full width regardless of stylesheet load order on Desktop. Use the Host’s copy icon in previews.
+- Fix the layout and scrolling of long chat previews when style isolation is enabled in DeepSeek Harness 0.3. Pressing Esc in a preview or the tag editor keeps Settings open.
+- Use the Host’s navigation icon slot where available and keep the default icon on older Hosts. Prefer native message bubbles, avoid rendering unchanged messages while scrolling and reuse date formatters in lists and the lineage graph.
+- Session storage, backup restoration and permanent deletion rules are unchanged.
+
 ## 2.0.12 — 2026-12-14
 
 ### 中文
