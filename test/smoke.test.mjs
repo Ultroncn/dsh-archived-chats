@@ -6062,6 +6062,7 @@ console.log('\n[search] distinct candidate, content-hit, displayed-chat and fail
   ].map(row => ({ tags: [], note: '', origin: null, workspaceTitle: 'Count workspace', ...row }));
   const ok = body => ({ ok: true, status: 200, json: async () => body });
   for (const language of ['zh', 'en']) {
+    clientExports.__test.resetArchiveSearches?.();
     const dict = clientCalls.localeRegister[0].dicts[language];
     const t = (key, params) => translateClient(dict, key, params);
     let unreadable = true;
@@ -6323,12 +6324,17 @@ console.log('\n[search] page-isolated archived and unarchived search');
     }
     assert(!elements().some(el => el.props?.ariaLabel === '搜索范围'), 'management pages do not offer cross-state search');
     assert(!elementText(render()).includes('Earlier work'), 'Unarchived never shows archived rows');
+    const narrowedRequests = requests.length;
     elements().find(el => el.type?.name === 'ChatTypeSortFilter').props.onTypeChange('subagent');
     await settle(330);
-    assert(requests.at(-1)?.sessionIds.join(',') === 'unified-subagent', 'Unarchived subagent filtering limits body-search candidates');
+    assert(requests.length === narrowedRequests && elements().filter(el => el.props?.className === 'dac-row').length === 1
+      && elementText(render()).includes('Worker work') && !elementText(render()).includes('Current work'),
+      'Unarchived subagent filtering reuses completed body hits and limits the visible rows to its candidates');
     elements().find(el => el.type?.name === 'ChatTypeSortFilter').props.onTypeChange('normal');
     await settle(330);
-    assert(requests.at(-1)?.sessionIds.join(',') === 'unified-active', 'Unarchived regular filtering limits body-search candidates');
+    assert(requests.length === narrowedRequests && elements().filter(el => el.props?.className === 'dac-row').length === 1
+      && elementText(render()).includes('Current work') && !elementText(render()).includes('Worker work'),
+      'Unarchived regular filtering reuses completed body hits and limits the visible rows to its candidates');
     holdSearch = true;
     elements().find(el => el.type === 'input' && el.props.type === 'search').props.onChange({ target: { value: 'delayed' } });
     await settle(330);
@@ -6351,6 +6357,117 @@ console.log('\n[search] page-isolated archived and unarchived search');
     await settle(); await settle(330);
     assert(!elementText(render()).includes('Earlier work'), 'returning to Unarchived cannot retain archived hits');
   } finally { harness.unmount(); globalThis.fetch = savedFetch; Object.assign(moduleTable.react, savedHooks); }
+}
+
+console.log('\n[search] refreshes, tab round-trips and remounts resume instead of restarting');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const rows = Array.from({ length: 65 }, (_, i) => ({ id: `resume-${i}`, title: `Resume ${i}`, workspaceId: 'resume-ws', workspaceTitle: 'Resume', tags: [], note: '', origin: null }));
+  const requests = [], pending = [];
+  let subscriber = null, suffix = '';
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  const answer = body => ok({ hits: body.sessionIds.filter(id => /[07]$/.test(id)).map(sessionId => ({ sessionId, matches: [{ seq: 9, excerpt: `resume snippet ${sessionId}` }] })), skipped: [] });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row, title: row.title + suffix })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      const response = answer(body);
+      requests.push(body);
+      if (body.query === 'resilient') {
+        const entry = { body, signal: options.signal, resolve: null };
+        const blocked = new Promise(resolve => { entry.resolve = resolve; });
+        pending.push(entry);
+        await blocked;
+      }
+      return response;
+    }
+    return ok({});
+  };
+  const props = { t, subscribeArchiveChanges: listener => { subscriber = listener; return () => { subscriber = null; }; } };
+  let harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render(props);
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  const statusText = () => { const el = collectElements(render()).find(el => el.props?.className === 'dac-search-state'); return el ? elementText(el) : ''; };
+  const release = async () => { pending[pending.length - 1]?.resolve(); await settle(); await settle(); };
+  try {
+    await settle(); await settle();
+    search('resilient'); await settle(330);
+    assert(requests.length === 1 && requests[0].sessionIds.length === 20 && !pending[0].signal.aborted, 'first batch starts once for a new query');
+    await release();
+    assert(requests.length === 2 && statusText().includes('20/65') && !pending[1].signal.aborted, 'progressive progress reaches 20 of 65 before the second batch is released');
+    suffix = ' (renamed)';
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle();
+    assert(!pending[1].signal.aborted && requests.length === 2 && statusText().includes('20/65'), 'a session-list refresh with the same candidates neither aborts nor restarts the search');
+    collectElements(render()).find(el => el.props?.id === 'dac-tab-about').props.onClick(); await settle();
+    assert(!pending[1].signal.aborted && statusText() === '', 'leaving for another tab keeps the running batch alive');
+    collectElements(render()).find(el => el.props?.id === 'dac-tab-archived').props.onClick(); await settle();
+    assert(!pending[1].signal.aborted && requests.length === 2 && statusText().includes('20/65'), 'returning to the tab shows the same progress without restarting');
+    await release();
+    assert(requests.length === 3 && statusText().includes('40/65'), 'the next batch starts where the previous one ended');
+    harness.unmount();
+    harness = createHookHarness(clientCalls.slotRegister[0].component);
+    await settle(); await settle();
+    search('resilient'); await settle();
+    assert(requests.length === 3 && !pending[2].signal.aborted && statusText().includes('40/65'), 'remounting (settings navigation) reattaches to the in-flight search instead of starting over');
+    await release(); await release();
+    const requestedIds = requests.flatMap(body => body.sessionIds);
+    assert(requests.length === 4 && requests[3].sessionIds.length === 5 && requestedIds.length === 65 && new Set(requestedIds).size === 65
+      && statusText().includes('65/65') && elementText(render()).includes('resume snippet resume-0'), 'resuming walks the remaining batches once and reaches the final result');
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle();
+    assert(requests.length === 4 && statusText().includes('65/65') && elementText(render()).includes('Resume 0 (renamed)')
+      && elementText(render()).includes('resume snippet resume-0'), 'a completed search survives later list refreshes with its hits and updated titles');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
+console.log('\n[search] per-query cache reuses finished chats and honours stop');
+{
+  const api = clientExports.__test;
+  const savedFetch = globalThis.fetch;
+  api.resetArchiveSearches?.();
+  const requests = [];
+  let hold = false;
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    if (hold) await new Promise(resolve => setTimeout(resolve, 15));
+    return ok({ hits: body.query === 'recall' ? body.sessionIds.map(sessionId => ({ sessionId, matches: [{ seq: 4, excerpt: `recall ${sessionId}` }] })) : [], titles: [], skipped: [] });
+  };
+  try {
+    const key = api.archiveSearchKey('archive', 'recall');
+    await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c'] });
+    assert(requests.length === 1 && requests[0].sessionIds.join(',') === 'cache-a,cache-b,cache-c' && api.archiveSearchState(key)?.status === 'ready', 'a cold query inspects its candidates once');
+    const narrowed = await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b'] });
+    assert(requests.length === 1 && narrowed.status === 'ready' && narrowed.total === 2 && narrowed.hits.length === 2, 'narrowing candidates reuses completed hits without another request');
+    const widened = await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d'] });
+    assert(requests.length === 2 && requests[1].sessionIds.join(',') === 'cache-d' && widened.status === 'ready' && widened.hits.length === 4, 'widening candidates inspects only the chats never searched before');
+    hold = true;
+    const pendingRun = api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d', 'cache-e', 'cache-f'] });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert(requests.length === 3 && requests[2].sessionIds.join(',') === 'cache-e,cache-f', 'a new candidate batch starts from the uncached chats');
+    api.stopArchiveSearch(key);
+    assert(api.archiveSearchState(key)?.status === 'stopped', 'stopping marks the job as user-stopped');
+    await pendingRun;
+    await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d', 'cache-e', 'cache-f'] });
+    assert(requests.length === 3 && api.archiveSearchState(key)?.status === 'stopped', 'a stopped search does not restart by itself when the component re-renders or candidates are unchanged');
+    await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d', 'cache-e', 'cache-f'] }, { force: true });
+    assert(requests.length === 4 && requests[3].sessionIds.join(',') === 'cache-e,cache-f' && api.archiveSearchState(key)?.status === 'ready' && api.archiveSearchState(key)?.hits.length === 6,
+      'explicit retry resumes only the unfinished candidates');
+  } finally {
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+  }
 }
 
 console.log('\n[lineage] shared read-only preview retains the selected title');
