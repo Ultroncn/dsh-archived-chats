@@ -6576,6 +6576,119 @@ console.log('\n[search] renamed rows replace cached /search titles after a refre
   }
 }
 
+console.log('\n[search] a rename during an in-flight batch keeps the newer row title');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const rows = Array.from({ length: 25 }, (_, i) => ({ id: `late-${i}`, title: `Late ${i}`, workspaceId: 'late-ws', workspaceTitle: 'Late', tags: [], note: '', origin: null }));
+  const snapshotTitles = new Map(rows.map(row => [row.id, `Late snapshot ${row.id}`]));
+  const requests = [], pending = [];
+  let subscriber = null;
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      // The response snapshot is fixed when the Host handles the request, i.e.
+      // before a rename that happens while this second batch is still in flight.
+      const reply = ok({ hits: [], skipped: [], ...(body.includeTitles
+        ? { titles: body.sessionIds.map(sessionId => ({ sessionId, title: snapshotTitles.get(sessionId) })) } : {}) });
+      if (body.sessionIds.includes('late-21')) await new Promise(resolve => pending.push(resolve));
+      return reply;
+    }
+    return ok({});
+  };
+  const harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render({ t, subscribeArchiveChanges: listener => { subscriber = listener; return () => { subscriber = null; }; } });
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  const statusText = () => { const el = collectElements(render()).find(el => el.props?.className === 'dac-search-state'); return el ? elementText(el) : ''; };
+  try {
+    await settle(); await settle();
+    search('Late'); await settle(330);
+    assert(requests.length === 2 && requests[1].sessionIds.includes('late-21') && pending.length === 1
+      && statusText().includes('20/25'), 'the second batch is in flight when the rename happens');
+    rows[21] = { ...rows[21], title: 'Late renamed twentyone' };
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle(); await settle();
+    assert(elementText(render()).includes('Late renamed twentyone') && !elementText(render()).includes('Late snapshot late-21'),
+      'the refreshed list shows the new title before the second batch returns');
+    pending.shift()?.(); await settle(); await settle(); await settle();
+    const text = elementText(render());
+    assert(requests.length === 2 && statusText().includes('25/25'), 'the renamed chat is still counted as searched when the batch returns');
+    assert(text.includes('Late renamed twentyone') && !text.includes('Late snapshot late-21'),
+      'the late response from the in-flight batch does not overwrite the newer row title');
+    assert(text.includes('Late snapshot late-22'), 'other chats in the same late batch keep their search-supplied titles');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
+console.log('\n[search] disabling the plugin aborts in-flight work and stops later batches');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const cleanups = [];
+  clientExports.apply({
+    ...clientCtx,
+    locale: { register: () => () => {}, bind: () => t },
+    slots: { inject: (name, callback) => { if (name === 'settings.section') callback(); }, register: () => () => {} },
+    effect: (factory) => { const cleanup = factory(); if (typeof cleanup === 'function') cleanups.push(cleanup); },
+  });
+  const rows = Array.from({ length: 45 }, (_, i) => ({ id: `stop-${i}`, title: `Stop ${i}`, workspaceId: 'stop-ws', workspaceTitle: 'Stop', tags: [], note: '', origin: null }));
+  const requests = [], pending = [];
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      const entry = { body, signal: options.signal, resolve: null };
+      requests.push(entry);
+      const reply = ok({ hits: [], skipped: [], titles: [] });
+      await new Promise((resolve, reject) => {
+        entry.resolve = resolve;
+        if (options.signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+        options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      return reply;
+    }
+    return ok({});
+  };
+  const harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render({ t });
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  try {
+    await settle(); await settle();
+    search('Stop'); await settle(330);
+    assert(requests.length === 1 && requests[0].body.sessionIds.length === 20 && !requests[0].signal.aborted, 'the first batch starts while the plugin is active');
+    requests[0].resolve(); await settle(); await settle(); await settle();
+    assert(requests.length === 2 && requests[1].body.sessionIds.length === 20 && !requests[1].signal.aborted, 'the second batch is in flight before the plugin is disabled');
+    for (const cleanup of cleanups.reverse()) cleanup();
+    const inFlight = requests[1];
+    inFlight.resolve(); await settle(); await settle(); await settle();
+    assert(inFlight.signal.aborted, 'disabling the plugin aborts the in-flight batch');
+    assert(requests.length === 2, 'the late second batch cannot issue a third request after disposal');
+    assert(api.archiveSearchState(api.archiveSearchKey('archive', 'Stop')).status === 'idle', 'disposal clears the search jobs and their cache');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
 console.log('\n[lineage] shared read-only preview retains the selected title');
 {
   const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
