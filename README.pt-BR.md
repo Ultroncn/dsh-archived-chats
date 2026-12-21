@@ -34,7 +34,7 @@ O plugin Gerenciar arquivamento adiciona ao DeepSeek Harness ferramentas para bu
 - **Backups portáteis.** Exporte e importe arquivos ZIP com JSON e Markdown. A importação exibe uma prévia antes de gravar os dados e pula os IDs que já existem para evitar sobrescritas.
 - **Origem e ramificações das conversas.** A visualização somente para leitura **Origens e ramificações** mostra origens, ramificações e vínculos com subagentes em todos os espaços de trabalho, tanto para conversas arquivadas quanto para não arquivadas.
 
-> Este guia se refere à versão 2.0.13. Os recursos anteriores de recuperação foram removidos, e as tarefas de exclusão permanente podem ser repetidas explicitamente.
+> Este guia se refere à versão 2.0.14. Os recursos anteriores de recuperação foram removidos, e as tarefas de exclusão permanente podem ser repetidas explicitamente.
 
 ## Instalação
 
