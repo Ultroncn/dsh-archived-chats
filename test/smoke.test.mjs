@@ -6062,6 +6062,7 @@ console.log('\n[search] distinct candidate, content-hit, displayed-chat and fail
   ].map(row => ({ tags: [], note: '', origin: null, workspaceTitle: 'Count workspace', ...row }));
   const ok = body => ({ ok: true, status: 200, json: async () => body });
   for (const language of ['zh', 'en']) {
+    clientExports.__test.resetArchiveSearches?.();
     const dict = clientCalls.localeRegister[0].dicts[language];
     const t = (key, params) => translateClient(dict, key, params);
     let unreadable = true;
@@ -6323,12 +6324,17 @@ console.log('\n[search] page-isolated archived and unarchived search');
     }
     assert(!elements().some(el => el.props?.ariaLabel === '搜索范围'), 'management pages do not offer cross-state search');
     assert(!elementText(render()).includes('Earlier work'), 'Unarchived never shows archived rows');
+    const narrowedRequests = requests.length;
     elements().find(el => el.type?.name === 'ChatTypeSortFilter').props.onTypeChange('subagent');
     await settle(330);
-    assert(requests.at(-1)?.sessionIds.join(',') === 'unified-subagent', 'Unarchived subagent filtering limits body-search candidates');
+    assert(requests.length === narrowedRequests && elements().filter(el => el.props?.className === 'dac-row').length === 1
+      && elementText(render()).includes('Worker work') && !elementText(render()).includes('Current work'),
+      'Unarchived subagent filtering reuses completed body hits and limits the visible rows to its candidates');
     elements().find(el => el.type?.name === 'ChatTypeSortFilter').props.onTypeChange('normal');
     await settle(330);
-    assert(requests.at(-1)?.sessionIds.join(',') === 'unified-active', 'Unarchived regular filtering limits body-search candidates');
+    assert(requests.length === narrowedRequests && elements().filter(el => el.props?.className === 'dac-row').length === 1
+      && elementText(render()).includes('Current work') && !elementText(render()).includes('Worker work'),
+      'Unarchived regular filtering reuses completed body hits and limits the visible rows to its candidates');
     holdSearch = true;
     elements().find(el => el.type === 'input' && el.props.type === 'search').props.onChange({ target: { value: 'delayed' } });
     await settle(330);
@@ -6336,7 +6342,7 @@ console.log('\n[search] page-isolated archived and unarchived search');
     elements().find(el => el.props?.id === 'dac-tab-archived').props.onClick();
     await settle();
     assert(elements().find(el => el.type?.name === 'ChatTypeSortFilter').props.typeFilter === 'all', 'Unarchived type selection does not change Archived filters');
-    assert(old.signal.aborted, 'switching tabs cancels the earlier unarchived search');
+    assert(!old.signal.aborted, 'switching tabs leaves the earlier unarchived search running');
     holdSearch = false; releaseSearch?.(); await settle();
     assert(!elementText(render()).includes('Current work'), 'late unarchived results cannot appear in Archived');
     elements().find(el => el.type === 'input' && el.props.type === 'search').props.onChange({ target: { value: 'needle' } });
@@ -6351,6 +6357,336 @@ console.log('\n[search] page-isolated archived and unarchived search');
     await settle(); await settle(330);
     assert(!elementText(render()).includes('Earlier work'), 'returning to Unarchived cannot retain archived hits');
   } finally { harness.unmount(); globalThis.fetch = savedFetch; Object.assign(moduleTable.react, savedHooks); }
+}
+
+console.log('\n[search] refreshes, tab round-trips and remounts resume instead of restarting');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const rows = Array.from({ length: 65 }, (_, i) => ({ id: `resume-${i}`, title: `Resume ${i}`, workspaceId: 'resume-ws', workspaceTitle: 'Resume', tags: [], note: '', origin: null }));
+  const requests = [], pending = [];
+  let subscriber = null, suffix = '';
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  const answer = body => ok({ hits: body.sessionIds.filter(id => /[07]$/.test(id)).map(sessionId => ({ sessionId, matches: [{ seq: 9, excerpt: `resume snippet ${sessionId}` }] })), skipped: [] });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row, title: row.title + suffix })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      const response = answer(body);
+      requests.push(body);
+      if (body.query === 'resilient') {
+        const entry = { body, signal: options.signal, resolve: null };
+        const blocked = new Promise(resolve => { entry.resolve = resolve; });
+        pending.push(entry);
+        await blocked;
+      }
+      return response;
+    }
+    return ok({});
+  };
+  const props = { t, subscribeArchiveChanges: listener => { subscriber = listener; return () => { subscriber = null; }; } };
+  let harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render(props);
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  const statusText = () => { const el = collectElements(render()).find(el => el.props?.className === 'dac-search-state'); return el ? elementText(el) : ''; };
+  const release = async () => { pending[pending.length - 1]?.resolve(); await settle(); await settle(); };
+  try {
+    await settle(); await settle();
+    search('resilient'); await settle(330);
+    assert(requests.length === 1 && requests[0].sessionIds.length === 20 && !pending[0].signal.aborted, 'first batch starts once for a new query');
+    await release();
+    assert(requests.length === 2 && statusText().includes('20/65') && !pending[1].signal.aborted, 'progressive progress reaches 20 of 65 before the second batch is released');
+    suffix = ' (renamed)';
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle();
+    assert(!pending[1].signal.aborted && requests.length === 2 && statusText().includes('20/65'), 'a session-list refresh with the same candidates neither aborts nor restarts the search');
+    collectElements(render()).find(el => el.props?.id === 'dac-tab-about').props.onClick(); await settle();
+    assert(!pending[1].signal.aborted && statusText() === '', 'leaving for another tab keeps the running batch alive');
+    collectElements(render()).find(el => el.props?.id === 'dac-tab-archived').props.onClick(); await settle();
+    assert(!pending[1].signal.aborted && requests.length === 2 && statusText().includes('20/65'), 'returning to the tab shows the same progress without restarting');
+    await release();
+    assert(requests.length === 3 && statusText().includes('40/65'), 'the next batch starts where the previous one ended');
+    harness.unmount();
+    harness = createHookHarness(clientCalls.slotRegister[0].component);
+    await settle(); await settle();
+    search('resilient'); await settle();
+    assert(requests.length === 3 && !pending[2].signal.aborted && statusText().includes('40/65'), 'remounting (settings navigation) reattaches to the in-flight search instead of starting over');
+    await release(); await release();
+    const requestedIds = requests.flatMap(body => body.sessionIds);
+    assert(requests.length === 4 && requests[3].sessionIds.length === 5 && requestedIds.length === 65 && new Set(requestedIds).size === 65
+      && statusText().includes('65/65') && elementText(render()).includes('resume snippet resume-0'), 'resuming walks the remaining batches once and reaches the final result');
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle();
+    assert(requests.length === 4 && statusText().includes('65/65') && elementText(render()).includes('Resume 0 (renamed)')
+      && elementText(render()).includes('resume snippet resume-0'), 'a completed search survives later list refreshes with its hits and updated titles');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
+console.log('\n[search] per-query cache reuses finished chats and honours stop');
+{
+  const api = clientExports.__test;
+  const savedFetch = globalThis.fetch;
+  api.resetArchiveSearches?.();
+  const requests = [];
+  let hold = false;
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    if (hold) await new Promise(resolve => setTimeout(resolve, 15));
+    return ok({ hits: body.query === 'recall' ? body.sessionIds.map(sessionId => ({ sessionId, matches: [{ seq: 4, excerpt: `recall ${sessionId}` }] })) : [], titles: [], skipped: [] });
+  };
+  try {
+    const key = api.archiveSearchKey('archive', 'recall');
+    await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c'] });
+    assert(requests.length === 1 && requests[0].sessionIds.join(',') === 'cache-a,cache-b,cache-c' && api.archiveSearchState(key)?.status === 'ready', 'a cold query inspects its candidates once');
+    const narrowed = await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b'] });
+    assert(requests.length === 1 && narrowed.status === 'ready' && narrowed.total === 2 && narrowed.hits.length === 2, 'narrowing candidates reuses completed hits without another request');
+    const widened = await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d'] });
+    assert(requests.length === 2 && requests[1].sessionIds.join(',') === 'cache-d' && widened.status === 'ready' && widened.hits.length === 4, 'widening candidates inspects only the chats never searched before');
+    hold = true;
+    const pendingRun = api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d', 'cache-e', 'cache-f'] });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    assert(requests.length === 3 && requests[2].sessionIds.join(',') === 'cache-e,cache-f', 'a new candidate batch starts from the uncached chats');
+    api.stopArchiveSearch(key);
+    assert(api.archiveSearchState(key)?.status === 'stopped', 'stopping marks the job as user-stopped');
+    await pendingRun;
+    await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d', 'cache-e', 'cache-f'] });
+    assert(requests.length === 3 && api.archiveSearchState(key)?.status === 'stopped', 'a stopped search does not restart by itself when the component re-renders or candidates are unchanged');
+    await api.activateArchiveSearch({ query: 'recall', scope: 'archive', ids: ['cache-a', 'cache-b', 'cache-c', 'cache-d', 'cache-e', 'cache-f'] }, { force: true });
+    assert(requests.length === 4 && requests[3].sessionIds.join(',') === 'cache-e,cache-f' && api.archiveSearchState(key)?.status === 'ready' && api.archiveSearchState(key)?.hits.length === 6,
+      'explicit retry resumes only the unfinished candidates');
+  } finally {
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+  }
+}
+
+console.log('\n[search] empty Unarchived round-trip keeps the in-flight archive batch');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const rows = Array.from({ length: 45 }, (_, i) => ({ id: `empty-${i}`, title: `Empty ${i}`, workspaceId: 'empty-ws', workspaceTitle: 'Empty', tags: [], note: '', origin: null }));
+  const requests = [], pending = [];
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows, metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/unarchived')) return ok({ sessions: [], metadataStatus: 'ready', scheduleStatus: 'unsupported' });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      const response = ok({ hits: [], skipped: [] });
+      await new Promise(resolve => pending.push({ body, signal: options.signal, resolve }));
+      return response;
+    }
+    return ok({});
+  };
+  const harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render({ t });
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  const clickTab = id => collectElements(render()).find(el => el.props?.id === id).props.onClick();
+  const statusText = () => { const el = collectElements(render()).find(el => el.props?.className === 'dac-search-state'); return el ? elementText(el) : ''; };
+  const release = async () => { pending[pending.length - 1]?.resolve(); await settle(); await settle(); };
+  try {
+    await settle(); await settle();
+    search('empty'); await settle(330);
+    assert(requests.length === 1 && requests[0].sessionIds.length === 20 && !pending[0].signal.aborted, 'the first archive batch starts once for the new query');
+    await release();
+    assert(requests.length === 2 && pending[1].body.sessionIds.length === 20 && statusText().includes('20/45') && !pending[1].signal.aborted,
+      'the second archive batch is in flight while progress reads 20 of 45');
+    clickTab('dac-tab-unarchived'); await settle(); await settle();
+    assert(requests.length === 2 && !pending[1].signal.aborted, 'entering an Unarchived tab with an empty search box leaves the archive batch alive');
+    clickTab('dac-tab-archived'); await settle(); await settle();
+    assert(requests.length === 2 && !pending[1].signal.aborted && statusText().includes('20/45'),
+      'returning to Archived neither repeats the aborted batch nor resets its progress');
+    await release();
+    assert(requests.length === 3 && statusText().includes('40/45') && !pending[2].signal.aborted, 'the second batch resumes from where it left off');
+    await release(); await settle(); await settle();
+    const requestedIds = requests.flatMap(body => body.sessionIds);
+    assert(requests.length === 3 && requestedIds.length === 45 && new Set(requestedIds).size === 45 && statusText().includes('45/45'),
+      'every archive candidate is requested exactly once through the empty-Unarchived round-trip');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
+console.log('\n[search] renamed rows replace cached /search titles after a refresh');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const rows = [
+    { id: 'rename-a', title: 'Rename old title', workspaceId: 'rename-ws', workspaceTitle: 'Rename', tags: [], note: '', origin: null },
+    { id: 'rename-b', title: 'Rename other old', workspaceId: 'rename-ws', workspaceTitle: 'Rename', tags: [], note: '', origin: null },
+  ];
+  let subscriber = null, searchCount = 0;
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      searchCount += 1;
+      return ok({ hits: [], skipped: [], ...(body.includeTitles ? { titles: [
+        { sessionId: 'rename-a', title: 'Rename search snapshot A' },
+        { sessionId: 'rename-b', title: 'Rename search snapshot B' },
+      ] } : {}) });
+    }
+    return ok({});
+  };
+  const harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render({ t, subscribeArchiveChanges: listener => { subscriber = listener; return () => { subscriber = null; }; } });
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  try {
+    await settle(); await settle();
+    search('Rename'); await settle(330);
+    assert(searchCount === 1 && elementText(render()).includes('Rename search snapshot A') && elementText(render()).includes('Rename search snapshot B'),
+      'search-supplied titles can still override a stale session list');
+    rows[0] = { ...rows[0], title: 'Rename new title' };
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle(); await settle();
+    const text = elementText(render());
+    assert(text.includes('Rename new title') && !text.includes('Rename old title') && !text.includes('Rename search snapshot A'),
+      'after a rename, the refreshed row title replaces the older cached search title');
+    assert(text.includes('Rename search snapshot B'), 'unchanged rows keep their search-supplied title supplement');
+    assert(collectElements(render()).filter(el => el.props?.className === 'dac-row').length === 2, 'renamed rows stay in the filtered result list');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
+console.log('\n[search] a rename during an in-flight batch keeps the newer row title');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const rows = Array.from({ length: 25 }, (_, i) => ({ id: `late-${i}`, title: `Late ${i}`, workspaceId: 'late-ws', workspaceTitle: 'Late', tags: [], note: '', origin: null }));
+  const snapshotTitles = new Map(rows.map(row => [row.id, `Late snapshot ${row.id}`]));
+  const requests = [], pending = [];
+  let subscriber = null;
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      // The response snapshot is fixed when the Host handles the request, i.e.
+      // before a rename that happens while this second batch is still in flight.
+      const reply = ok({ hits: [], skipped: [], ...(body.includeTitles
+        ? { titles: body.sessionIds.map(sessionId => ({ sessionId, title: snapshotTitles.get(sessionId) })) } : {}) });
+      if (body.sessionIds.includes('late-21')) await new Promise(resolve => pending.push(resolve));
+      return reply;
+    }
+    return ok({});
+  };
+  const harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render({ t, subscribeArchiveChanges: listener => { subscriber = listener; return () => { subscriber = null; }; } });
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  const statusText = () => { const el = collectElements(render()).find(el => el.props?.className === 'dac-search-state'); return el ? elementText(el) : ''; };
+  try {
+    await settle(); await settle();
+    search('Late'); await settle(330);
+    assert(requests.length === 2 && requests[1].sessionIds.includes('late-21') && pending.length === 1
+      && statusText().includes('20/25'), 'the second batch is in flight when the rename happens');
+    rows[21] = { ...rows[21], title: 'Late renamed twentyone' };
+    subscriber?.(); await new Promise(resolve => setTimeout(resolve, 140)); await settle(); await settle();
+    assert(elementText(render()).includes('Late renamed twentyone') && !elementText(render()).includes('Late snapshot late-21'),
+      'the refreshed list shows the new title before the second batch returns');
+    pending.shift()?.(); await settle(); await settle(); await settle();
+    const text = elementText(render());
+    assert(requests.length === 2 && statusText().includes('25/25'), 'the renamed chat is still counted as searched when the batch returns');
+    assert(text.includes('Late renamed twentyone') && !text.includes('Late snapshot late-21'),
+      'the late response from the in-flight batch does not overwrite the newer row title');
+    assert(text.includes('Late snapshot late-22'), 'other chats in the same late batch keep their search-supplied titles');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
+}
+
+console.log('\n[search] disabling the plugin aborts in-flight work and stops later batches');
+{
+  const savedFetch = globalThis.fetch, savedHooks = { ...moduleTable.react };
+  const t = clientCtx.locale.bind('settings.archived-chats');
+  const api = clientExports.__test;
+  api.resetArchiveSearches?.();
+  const cleanups = [];
+  clientExports.apply({
+    ...clientCtx,
+    locale: { register: () => () => {}, bind: () => t },
+    slots: { inject: (name, callback) => { if (name === 'settings.section') callback(); }, register: () => () => {} },
+    effect: (factory) => { const cleanup = factory(); if (typeof cleanup === 'function') cleanups.push(cleanup); },
+  });
+  const rows = Array.from({ length: 45 }, (_, i) => ({ id: `stop-${i}`, title: `Stop ${i}`, workspaceId: 'stop-ws', workspaceTitle: 'Stop', tags: [], note: '', origin: null }));
+  const requests = [], pending = [];
+  const ok = body => ({ ok: true, status: 200, json: async () => body });
+  globalThis.fetch = async (url, options = {}) => {
+    const path = String(url);
+    if (path.endsWith('/state')) return ok({ sessions: rows.map(row => ({ ...row })), metadataStatus: 'ready', deletionStatus: 'ready' });
+    if (path.endsWith('/stats')) return ok({ summary: {}, sessions: {} });
+    if (path.endsWith('/search')) {
+      const body = JSON.parse(options.body);
+      const entry = { body, signal: options.signal, resolve: null };
+      requests.push(entry);
+      const reply = ok({ hits: [], skipped: [], titles: [] });
+      await new Promise((resolve, reject) => {
+        entry.resolve = resolve;
+        if (options.signal?.aborted) { reject(new DOMException('Aborted', 'AbortError')); return; }
+        options.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+      });
+      return reply;
+    }
+    return ok({});
+  };
+  const harness = createHookHarness(clientCalls.slotRegister[0].component);
+  const render = () => harness.render({ t });
+  const settle = async (ms = 0) => { render(); harness.flushEffects(); await new Promise(resolve => setTimeout(resolve, ms)); return render(); };
+  const search = value => collectElements(render()).find(el => el.type === 'input' && el.props.placeholder === t('search.placeholder')).props.onChange({ target: { value } });
+  try {
+    await settle(); await settle();
+    search('Stop'); await settle(330);
+    assert(requests.length === 1 && requests[0].body.sessionIds.length === 20 && !requests[0].signal.aborted, 'the first batch starts while the plugin is active');
+    requests[0].resolve(); await settle(); await settle(); await settle();
+    assert(requests.length === 2 && requests[1].body.sessionIds.length === 20 && !requests[1].signal.aborted, 'the second batch is in flight before the plugin is disabled');
+    for (const cleanup of cleanups.reverse()) cleanup();
+    const inFlight = requests[1];
+    inFlight.resolve(); await settle(); await settle(); await settle();
+    assert(inFlight.signal.aborted, 'disabling the plugin aborts the in-flight batch');
+    assert(requests.length === 2, 'the late second batch cannot issue a third request after disposal');
+    assert(api.archiveSearchState(api.archiveSearchKey('archive', 'Stop')).status === 'idle', 'disposal clears the search jobs and their cache');
+  } finally {
+    harness.unmount();
+    api.resetArchiveSearches?.();
+    globalThis.fetch = savedFetch;
+    Object.assign(moduleTable.react, savedHooks);
+  }
 }
 
 console.log('\n[lineage] shared read-only preview retains the selected title');
