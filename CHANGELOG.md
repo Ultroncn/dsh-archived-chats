@@ -4,6 +4,18 @@
 
 Entries describe behavior at each release, not necessarily current behavior. Consult the READMEs and user guides for current usage.
 
+## 2.0.14 — 2026-12-22
+
+### 中文
+
+- 修复归档搜索在刷新会话列表或切换页签时重新开始的问题，保留已检索的进度。
+- 防止较晚返回的搜索结果覆盖刚修改的会话标题；停用插件时取消进行中的搜索，不再发起后续批次。
+
+### English
+
+- Keep archive search progress when refreshing the conversation list or switching tabs.
+- Prevent late search results from replacing a recently renamed conversation title, and cancel in-flight searches and subsequent batches when the plugin is disabled.
+
 ## 2.0.13 — 2026-12-14
 
 ### 中文

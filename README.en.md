@@ -40,7 +40,7 @@ Archive Management adds conversation search, organization and backups to DeepSee
 </p>
 -->
 
-> This document describes version 2.0.13. Previous recovery features are removed, with explicit retries for permanent-deletion tasks.
+> This document describes version 2.0.14. Previous recovery features are removed, with explicit retries for permanent-deletion tasks.
 
 ## Install and open
 
